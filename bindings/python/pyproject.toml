@@ -14,7 +14,7 @@ name = "ai-hwaccel"
 # bindings version" step in .github/workflows/ci.yml asserts it equals
 # VERSION). Runtime `ai_hwaccel.__version__` derives from this via the
 # installed wheel metadata — see src/ai_hwaccel/__init__.py.
-version = "2.5.5"
+version = "2.5.6"
 description = "Universal AI hardware accelerator detection — Python bindings"
 readme = "README.md"
 # setuptools 75.4 and later need Python 3.9, and this file needs setuptools

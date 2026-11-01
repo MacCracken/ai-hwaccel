@@ -14,7 +14,7 @@ decide how to quantize and shard a model across them.
 |--------|-------|
 | Binary size | **289 KB** (x86_64 ELF, `CYRIUS_DCE=1`) |
 | Compiler | Cyrius cycc 6.7.18 |
-| Tests | 2536 assertions (19 test units), 8 fuzz harnesses |
+| Tests | 2554 assertions (19 test units), 8 fuzz harnesses |
 | Fuzz harnesses | 7 |
 | Dependencies | **0** third-party (bayan's JSON sublib: first-party, optional) |
 | Hardware families | 18 |
@@ -286,7 +286,7 @@ for f in src/*.cyr src/detect/*.cyr; do cyrius lint --strict "$f"; done # Static
 for f in src/*.cyr src/detect/*.cyr tests/tcyr/*.tcyr fuzz/*.fcyr benches/*.bcyr; do cyrius fmt "$f" --check; done
                                                # Format check (plain `cyrius fmt <file>` rewrites the file)
 
-# Test suite — 19 units under tests/tcyr/, 2536 assertions total. Run from the
+# Test suite — 19 units under tests/tcyr/, 2554 assertions total. Run from the
 # repository root: some tests read tests/fixtures/.
 for t in tests/tcyr/*.tcyr; do
     CYRIUS_DCE=1 cyrius build "$t" "/tmp/$(basename $t .tcyr)"

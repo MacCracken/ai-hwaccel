@@ -5,6 +5,111 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses [semantic versioning](https://semver.org/) as of v0.19.3.
 
+## [2.5.6] — 2026-11-01 — a TPU pod's profile reads back
+
+One fix, for a regression in 2.5.5. That release called itself the last of
+2.5.x, but this is a patch and not 2.6.0: the deprecated functions 2.6.0
+removes (roadmap) stay until that release.
+
+### Fixed
+
+- **`profile_from_json` refused a TPU pod's profile.** 2.5.5 capped `tpu_chips`
+  with `PJ_MAX_DEVICE_ID`, the 1024 bound for device IDs. `profile_tpu` and
+  `profile_to_json` have no such bound, so ai-hwaccel wrote a profile it then
+  refused to read. samay found this: on 2.4.2 a node's 4,096-chip profile
+  survived a snapshot, and on 2.5.5 the node came back without it and could no
+  longer place that work.
+
+  `tpu_chips` now has its own bound, `PJ_MAX_TPU_CHIPS`, of 16384. Google's
+  documentation gives a v4 pod 4096 chips, a v5p pod 8960 and a TPU7x pod 9216,
+  and 16384 leaves room for a larger pod. The bound still does its job:
+  - a count past it, or a negative one, is refused, and a test covers one chip
+    past the bound;
+  - the count is checked before it is multiplied, and 16384 x 95 GiB is
+    1.48 PiB, far inside an i64;
+  - `reg_plan_sharding` keeps its own cap of 9216 shards, so a large count
+    costs a plan no more than before.
+
+  `device_id` and `neuron_cores` keep 1024. A TPU's memory bound still follows
+  its chips, so a TPU's `memory_bytes` can now pass 1 PiB, up to
+  1671257674219520 at the bound.
+
+### Not changed
+
+- **A profile past 16384 chips is still written and then refused.** `profile_tpu`
+  stays unbounded. No known hardware is that large.
+- **A TPU's memory bound still assumes v5p's 95 GiB per chip.** `tpu_hbm_per_chip`
+  knows v4, v5e and v5p. TPU7x has 192 GiB per chip, and ai-hwaccel has no
+  version for it, so a hand-built 9216-chip profile holding its real HBM is
+  refused on memory.
+- **`detect_tpu` still caps a sysfs `chip_count` at 1024.** It counts what one
+  host sees, and reads past 1024 as 1.
+
+### Docs
+
+- `docs/schema.json`: `tpu_chips` has a maximum of 16384, and `memory_bytes`,
+  `memory_used_bytes` and `memory_free_bytes` a maximum of 1671257674219520.
+  `schema_version` stays 6: the output's shape did not change.
+
+### Tests
+
+- `json_roundtrip_test` (98 → 116, 2536 → 2554 in all): v4 and v5p pods round
+  trip with their chips, HBM and placement; the count at the bound and one past
+  it; memory at 16384 x 95 GiB and one byte past it; counts that would wrap the
+  multiplication.
+- `fuzz/json_profile.fcyr` checks the new bound, and a TPU's memory against its
+  chips. It gains a template at the bound, which must round trip before it is
+  mutated, and a fixed refusal one chip past it.
+- **Each change is caught when undone.** 5 mutants, each built and run in a copy
+  of the tree: the check back on `PJ_MAX_DEVICE_ID`, the bound at 9216, the
+  bound one too high, the check removed, and the memory bound stuck at 1024
+  chips. All 5 fail both `json_roundtrip_test` and the fuzz harness.
+
+### Consumers
+
+- **samay:** `test_json_node_profile_refused` pins the loss at 4,096 chips, so
+  it fails against this release, as intended. Run against this bundle, samay's
+  suite fails those 2 asserts and passes the other 570: the pod's profile comes
+  back and places again.
+- `dist/ai-hwaccel.cyr` gains one global, `PJ_MAX_TPU_CHIPS`. No sibling
+  repository uses the name. The `# Requires` block is unchanged.
+
+### Performance
+
+**No regression** (2.5.5 → 2.5.6, both on cyrius 6.7.18). 80 interleaved rounds
+per suite, shuffled and pinned to one CPU, with one code layout per arm. The
+medians:
+
+| row | 2.5.5 | 2.5.6 | Δ | p | verdict |
+|---|---:|---:|---:|---:|---|
+| `profile_from_json_cuda` (the changed function) | 7.16 µs | 7.15 µs | −0.1% | 0.92 | neutral |
+| `parse_cuda_8gpu` | 13.99 µs | 13.97 µs | −0.2% | 0.20 | neutral |
+| `parse_vulkan_2gpu` | 2.51 µs | 2.52 µs | +0.5% | 0.94 | neutral |
+| `parse_neuron_2dev` | 1.86 µs | 1.85 µs | −0.6% | 0.91 | neutral |
+| `detect_safetensors` | 569.1 ns | 564.9 ns | −0.7% | 0.28 | neutral |
+| `detect_gguf` | 78.3 ns | 77.8 ns | −0.5% | 0.99 | neutral |
+| `parse_vulkan_summary_renoir` | 14.55 µs | 14.54 µs | 0.0% | 0.44 | neutral |
+| `vulkan_heaps_uhd600` | 588.92 µs | 589.55 µs | +0.1% | 0.90 | neutral |
+| `best_available_13dev` | 272.9 ns | 263.6 ns | −3.4% | 0.26 | neutral |
+| `total_memory_13dev` | 99.7 ns | 101.0 ns | +1.3% | 0.32 | neutral |
+| `has_accelerator_13dev` | 18.0 ns | 18.0 ns | +0.3% | 0.77 | neutral |
+| `plan_70B_bf16_4gpu` | 1.56 µs | 1.56 µs | −0.1% | 0.82 | neutral |
+| `count_family_gpu_13dev` | 240.0 ns | 239.0 ns | −0.4% | 0.53 | neutral |
+| `json_serialize_13dev` | 22.62 µs | 22.66 µs | +0.2% | 0.77 | neutral |
+| `json_summary_13dev` | 3.10 µs | 3.10 µs | −0.1% | 0.84 | neutral |
+| `json_system_io` | 4.94 µs | 4.93 µs | −0.1% | 0.72 | neutral |
+| `json_plan` | 16.68 µs | 16.66 µs | −0.2% | 0.71 | neutral |
+| `json_training` | 2.47 µs | 2.46 µs | −0.1% | 0.85 | neutral |
+| `dedup_17dev` | 886.0 ns | 891.0 ns | +0.6% | 0.60 | neutral |
+| `lazy_tpu_query` | 5.29 µs | 5.29 µs | 0.0% | 0.90 | neutral |
+| `lazy_npu_query` | 92.44 µs | 92.34 µs | −0.1% | 0.74 | neutral |
+
+A verdict needs p < 0.01 and |Δ| > 1%, and no row reaches both. Compare this
+table, not `bench-history.csv`: that file's rows for this version are one run
+each, and the baseline run overlapped other work on the host, so
+`profile_from_json_cuda` reads 15.79 µs there before the change and 7.27 µs
+after. That gap is load, not a speedup.
+
 ## [2.5.5] — 2026-10-29 — a P(-1) audit: wrong numbers, phantom devices and leaks fixed, and 2.5.x closed
 
 A hardening release with no new features, and the last of 2.5.x. Real

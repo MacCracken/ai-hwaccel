@@ -7,7 +7,7 @@ How to run the tests, check detection on real hardware, and read the results.
 Run everything from the repository root (some tests read `tests/fixtures/`):
 
 ```sh
-cyrius test tests/tcyr                           # 2536 assertions in 19 units
+cyrius test tests/tcyr                           # 2554 assertions in 19 units
 cyrius fuzz                                      # the 8 fuzz harnesses
 for f in src/*.cyr src/detect/*.cyr; do cyrius lint --strict "$f"; done   # fails on a warning
 for f in src/*.cyr src/detect/*.cyr tests/tcyr/*.tcyr fuzz/*.fcyr benches/*.bcyr; do
@@ -26,7 +26,7 @@ A unit passes CI when it exits 0 and its last line reads
 
 ## Test categories
 
-Tests are 19 `.tcyr` units under `tests/tcyr/`, with 2536 assertions in total.
+Tests are 19 `.tcyr` units under `tests/tcyr/`, with 2554 assertions in total.
 Run them from the repository root, on Linux, with a `/tmp` that allows exec:
 `io_test`, `accel_test` and `system_test` write small fake tools and sysfs trees
 there and run them.

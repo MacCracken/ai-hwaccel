@@ -1,6 +1,6 @@
 # Fuzz: profile_from_json_str, the untrusted-JSON entry point (threat model).
 # Feeds it fixed adversarial documents, then a seeded flip / overwrite /
-# truncate loop over five valid profile documents. A document it accepts
+# truncate loop over six valid profile documents. A document it accepts
 # must hold values inside profile_from_json's ranges, must re-serialize to
 # JSON bayan parses, and must read back as the same profile. Added 2.5.5;
 # a distinct exit code names the check that failed.
@@ -57,12 +57,19 @@ include "src/json_out.cyr"
 
 alloc_init();
 
+# The most memory an accepted profile can hold: a TPU's follows its chips.
+fn max_memory(p) {
+    var tpu_max = profile_tpu_chips(p) * tpu_hbm_per_chip(TPU_V5P);
+    if (profile_accel_type(p) == ACCEL_TPU && tpu_max > PJ_MAX_HOST_MEMORY) { return tpu_max; }
+    return PJ_MAX_HOST_MEMORY;
+}
+
 # Check an accepted profile and its round trip; exits 10+ on a failure.
 fn check_profile(p) {
     if (profile_accel_type(p) < 0) { syscall(60, 10); }
     if (profile_device_id(p) < 0 || profile_device_id(p) > PJ_MAX_DEVICE_ID) { syscall(60, 11); }
-    if (profile_memory_bytes(p) < 0 || profile_memory_bytes(p) > PJ_MAX_HOST_MEMORY) { syscall(60, 12); }
-    if (profile_tpu_chips(p) < 0 || profile_tpu_chips(p) > PJ_MAX_DEVICE_ID) { syscall(60, 13); }
+    if (profile_tpu_chips(p) < 0 || profile_tpu_chips(p) > PJ_MAX_TPU_CHIPS) { syscall(60, 13); }
+    if (profile_memory_bytes(p) < 0 || profile_memory_bytes(p) > max_memory(p)) { syscall(60, 12); }
     if (profile_neuron_cores(p) < 0 || profile_neuron_cores(p) > PJ_MAX_DEVICE_ID) { syscall(60, 14); }
     if (profile_shared_bytes(p) > profile_memory_bytes(p)) { syscall(60, 15); }
     var sb = str_builder_new();
@@ -94,9 +101,10 @@ if (profile_from_json_str("null") != 0) { syscall(60, 4); }
 var fx = profile_from_json_str("{\"accel_type_id\":1,\"device_name\":\"\\u0000x\\ud800\\\"\\\\\"}");
 if (fx != 0) { check_profile(fx); }
 # An accel_type_id this build does not know, and the counts at their bound.
-var fy = profile_from_json_str("{\"accel_type_id\":99999999999,\"tpu_chips\":1024,\"neuron_cores\":1024}");
+var fy = profile_from_json_str("{\"accel_type_id\":99999999999,\"tpu_chips\":16384,\"neuron_cores\":1024}");
 if (fy == 0) { syscall(60, 5); }
 check_profile(fy);
+if (profile_from_json_str("{\"accel_type_id\":8,\"tpu_chips\":16385}") != 0) { syscall(60, 6); }
 
 # --- Templates ---
 
@@ -112,12 +120,16 @@ profile_set_shared_mem(c, BYTES_PER_GIB);
 var t = profile_tpu(0, 8, TPU_V5P);
 var m = profile_new(ACCEL_METAL, 0, 48 * BYTES_PER_GIB);
 var n = profile_neuron(1, 0, 2);
+# At the chip bound, so a flipped digit lands on either side of it.
+var pod = profile_tpu(0, PJ_MAX_TPU_CHIPS, TPU_V5P);
+check_profile(pod);
 var ti = 0;
-while (ti < 4) {
+while (ti < 5) {
     var src = c;
     if (ti == 1) { src = t; }
     if (ti == 2) { src = m; }
     if (ti == 3) { src = n; }
+    if (ti == 4) { src = pod; }
     var sb0 = str_builder_new();
     profile_to_json(sb0, src);
     vec_push(tmpl, str_builder_build(sb0));

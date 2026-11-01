@@ -130,6 +130,42 @@ fn test_roundtrip_tpu_large_slice() {
     return 0;
 }
 
+# A pod is one profile to a consumer such as samay. 2.5.5 gave tpu_chips the
+# device-ID bound, so a pod's profile was written and then refused. Pod sizes
+# are Google's: v4 4096, v5p 8960, TPU7x 9216.
+fn test_roundtrip_tpu_pod() {
+    var v4 = _rt(profile_tpu(0, 4096, TPU_V4));
+    assert(v4 != 0, "v4 pod reads back");
+    if (v4 != 0) {
+        assert_eq(profile_tpu_chips(v4), 4096, "v4 pod's chips kept");
+        assert_eq(profile_memory_bytes(v4), 4096 * tpu_hbm_per_chip(TPU_V4), "v4 pod's HBM kept");
+        assert_eq(requirement_satisfied(REQ_TPU, 4096, v4), 1, "v4 pod still places a 4096-chip job");
+    }
+    var v5p = _rt(profile_tpu(0, 8960, TPU_V5P));
+    assert(v5p != 0, "v5p pod reads back");
+    if (v5p != 0) {
+        assert_eq(profile_tpu_chips(v5p), 8960, "v5p pod's chips kept");
+        assert_eq(profile_memory_bytes(v5p), 8960 * tpu_hbm_per_chip(TPU_V5P), "v5p pod's HBM kept");
+        assert_eq(requirement_satisfied(REQ_TPU, 8960, v5p), 1, "v5p pod still places an 8960-chip job");
+    }
+    assert(_rt(profile_tpu(0, 9216, TPU_V5P)) != 0, "a 9216-chip count reads back");
+    # The bound itself, and one chip past it.
+    assert(_rt(profile_tpu(0, PJ_MAX_TPU_CHIPS, TPU_V5P)) != 0, "a profile at the chip bound reads back");
+    assert_eq(_rt(profile_tpu(0, PJ_MAX_TPU_CHIPS + 1, TPU_V5P)), 0, "one chip past the bound -> 0");
+    assert(_pj(ACCEL_TPU, "\"memory_bytes\":5,\"tpu_chips\":16384") != 0, "16384 chips accepted");
+    assert_eq(_pj(ACCEL_TPU, "\"memory_bytes\":5,\"tpu_chips\":16385"), 0, "16385 chips -> 0");
+    # The memory bound multiplies the count: exact at the top, and no wrap.
+    assert(PJ_MAX_TPU_CHIPS <= HW_I64_MAX / tpu_hbm_per_chip(TPU_V5P), "bound x 95 GiB fits an i64");
+    var max = "\"memory_bytes\":1671257674219520,\"tpu_chips\":16384";
+    assert(_pj(ACCEL_TPU, max) != 0, "16384 x 95 GiB accepted");
+    var over = "\"memory_bytes\":1671257674219521,\"tpu_chips\":16384";
+    assert_eq(_pj(ACCEL_TPU, over), 0, "one byte past 16384 x 95 GiB -> 0");
+    # 2^34 x 95 GiB wraps to exactly 0.
+    assert_eq(_pj(ACCEL_TPU, "\"memory_bytes\":5,\"tpu_chips\":17179869184"), 0, "a wrapping count -> 0");
+    assert_eq(_pj(ACCEL_TPU, "\"memory_bytes\":5,\"tpu_chips\":9223372036854775807"), 0, "INT64_MAX chips -> 0");
+    return 0;
+}
+
 fn test_roundtrip_tpu_satisfies_requirement() {
     # The property samay's M3 placement depends on.
     var t = profile_tpu(0, 8, TPU_V5P);
@@ -291,7 +327,7 @@ fn test_from_json_ranges() {
     assert_eq(_pj(3, "\"memory_bytes\":5,\"shared_memory_bytes\":6"), 0, "shared past memory_bytes -> 0");
     assert_eq(_pj(1, "\"memory_bytes\":5,\"shared_memory_bytes\":-2"), 0, "negative shared -> 0");
     # tpu_chips drives one shard per chip in reg_plan_sharding.
-    assert_eq(_pj(8, "\"memory_bytes\":5,\"tpu_chips\":1000000"), 0, "tpu_chips past 1024 -> 0");
+    assert_eq(_pj(8, "\"memory_bytes\":5,\"tpu_chips\":1000000"), 0, "tpu_chips past its bound -> 0");
     assert_eq(_pj(8, "\"memory_bytes\":5,\"tpu_chips\":-2"), 0, "negative tpu_chips -> 0");
     assert_eq(_pj(10, "\"memory_bytes\":5,\"neuron_cores\":1025"), 0, "neuron_cores past 1024 -> 0");
     # An id this build does not know is kept, for the family code to place.
@@ -353,6 +389,7 @@ fn main() {
     test_roundtrip_cuda();
     test_roundtrip_tpu_chips();
     test_roundtrip_tpu_large_slice();
+    test_roundtrip_tpu_pod();
     test_roundtrip_tpu_satisfies_requirement();
     test_roundtrip_neuron_cores();
     test_roundtrip_gaudi();
