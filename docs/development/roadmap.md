@@ -1,8 +1,67 @@
 # Roadmap
 
-Open work, grouped by the release it is planned for. Correct output and
-platform validation come before new features. What already shipped is in
-[CHANGELOG.md](../../CHANGELOG.md).
+Open work, in order. Correct output and platform validation come before new
+features. What already shipped is in [CHANGELOG.md](../../CHANGELOG.md).
+
+[CLAUDE.md](../../CLAUDE.md) has the commands and the rules. Two of them bind
+every item here: a version that touches source ships with a before/after
+benchmark review (`./scripts/bench-history.sh`), and the bundle is written with
+`cyrius distlib --no-default-features`.
+
+---
+
+## Start here
+
+### 1. Move the cyrius pin from 6.7.18 to 6.7.24 and check four reports again
+
+2.5.5 filed four problems with cyrius 6.7.18 (`issues/2026-10-29-*`) and works
+round three of them. The newer releases fix at least one, so a workaround may
+be guarding nothing. After the pin: `rm -rf lib`, `cyrius lib sync`, `cyrius
+deps`, in that order (CLAUDE.md says why). cyrius 6.8.0 is out since 2026-12-21
+and was not looked at here: taking it instead is fine, but check the reports
+against it. What the 6.7.24 source shows, read on 2026-12-22 and not run:
+
+- **Values past 4,096 bytes on Windows: looks fixed**, in 6.7.19. Run the
+  issue's test on Windows once, then remove the `GetEnvironmentVariableA` reader
+  in `cmd_getenv` (`src/detect/command.cyr`).
+- **The first `getenv` on two threads: looks open.** `_env_load` still resets
+  its length before the block is ready. Take the preload (`env_block(0)` in
+  `registry_detect_threaded_with`, `src/async_detect.cyr`) out on a scratch copy
+  and run `test_threaded_first_getenv` (`tests/tcyr/system_test.tcyr`). If it
+  fails, the preload stays.
+- **The deadline on a hung tool: looks open.** `_proc_kill_finish` still ends in
+  a wait without a limit. There is no workaround to remove; the test
+  `test_run_tool_deadline` pins the real cost (about 20 s per hung tool).
+- **Two captures at once: not looked at.** Run the issue's reproduction. Only if
+  it passes, remove the mutex in `cmd_capture`, which makes `--threaded` run the
+  tools one at a time.
+
+Done when each issue says "fixed" or "still open at 6.7.24" with the command
+that showed it, the fixed ones are archived, and every workaround left in `src/`
+names an open issue.
+
+### 2. Do not wake a powered-off GPU to read its link width
+
+`enrich_pcie_at` (`src/detect/pcie.cyr`) reads `max_link_width` of the device
+and of the bridges above it. On a laptop whose second GPU is switched off, that
+read makes the kernel power it up, which costs time and battery. So do
+`current_link_width` and `current_link_speed`, read when a `max_*` read fails;
+`max_link_speed` alone does not. This happens in every detection,
+`registry_detect_no_exec()` included, whose callers chose it to have no side
+effects: mihi calls it, and `iam` calls mihi at login. The kernel sources and
+the reasoning are in
+`issues/2026-10-30-no-exec-pcie-pass-resumes-powered-off-gpu.md`.
+
+- Read `power/runtime_status` (and `power_state`) of the device and of each
+  bridge above it first. Reading those wakes nothing. If one is suspended, skip
+  the link and leave the bandwidth unknown.
+- First step: a made-up device tree for `enrich_pcie_at`, which already takes its
+  root directory, with one device marked `suspended`.
+- Done when the test shows that no `max_link_*` file of that device is opened and
+  that its bandwidth reads as unknown (`PROFILE_NONE`), and an active device
+  reads as before.
+- To decide: whether the ordinary detection skips it too, or only the no-exec
+  one. It has not been reproduced on a real laptop with two GPUs.
 
 ---
 
@@ -21,13 +80,6 @@ work.
   - `cmd_data_dir_arg`, deprecated in 2.5.5: in a library build the argv it
     reads is the host program's. The CLI hands `--data-dir` to
     `data_dir_set`.
-- [ ] **Drop the 2.5.5 stdlib workarounds once the pinned cyrius fixes them**
-  (issues `docs/development/issues/2026-10-29-*`): the capture mutex in
-  `cmd_capture` (which makes `--threaded` run the tools one at a time), the
-  environment preload before the detector threads start, and the PE
-  `GetEnvironmentVariableA` reader for values past 4096 bytes. The deadline
-  issue (about 20 s per hung tool) needs no workaround removed, only a check.
-
 - [ ] **Fixtures for every parser.** `tests/fixtures/vulkaninfo/` holds real
   captures (Renoir on Linux, UHD 600 on Windows). The other parsers are still
   tested against inline strings in `gpu_parser_test.tcyr` and
@@ -99,11 +151,19 @@ work.
     documentation.
 - [ ] **An AGNOS GPU detector.** `BACKEND_AGNOS_GPU` / `ACCEL_AGNOS_GPU` are
   declared (name, rank, throughput and training factor) but no detector exists,
-  so the backend never reports anything.
+  so the backend never reports anything. What there is to read: the kernel's
+  `gpu_caps`#89 (`sys_gpu_caps`) gives eight numbers, among them whether the GPU
+  is armed, the back buffer's shape and the memory carve-out. It does not name
+  the GPU: that comes from PCI, read in userland.
 
 ---
 
-## 2.7.x — Multi-node and hot-plug
+## Waiting for a consumer
+
+Nobody has asked for anything in this section, and no project in the tree calls
+for it (searched 2026-12-22). It was planned as 2.7.x and 2.8.x. An item moves
+up, and gets a release, when a consumer files an issue that says what it would
+call and what it would do with the answer.
 
 ### Multi-node detection
 
@@ -119,14 +179,10 @@ work.
 - [ ] **Dynamic registry updates** — `CachedRegistry` invalidates itself on
   hot-plug events.
 
----
-
-## 2.8.x — Fleet and scale
+### Fleet inventory
 
 Fleet-wide inventory, health monitoring and capacity planning at datacenter
 scale.
-
-### Fleet inventory
 
 - [ ] **Fleet registry** — `FleetRegistry` aggregates registries from many
   nodes and tracks hostname, IP, rack and zone.
@@ -185,6 +241,24 @@ scale.
   `requirement_satisfied()`). No longer blocked: cyrius 6.7.18 accepts an enum
   name as a `case` label, where 6.6.6 gave `expected number, got identifier`.
   (`case 0:` with comments was rejected as too brittle against renumbering.)
+
+---
+
+## Looked at and not worth it
+
+- **Detectors for more vendors without a recorded capture.** Each one written
+  from documentation adds a guess that nothing checks, and six already wait for
+  their first test (above).
+
+---
+
+## Small corrections to make
+
+- `docs/development/issues/2026-11-04-comment-naming-cyrius-pkg-version-declares-it-in-consumers.md`
+  is resolved upstream: since cyrius 6.7.20 the constant is declared only when
+  code names it, not a comment. Archive it. No comment in `src/` needs changing.
+  hoosh is on 6.7.24 and waits for nothing; a consumer still on 6.7.18 (mihi,
+  iam, chakshu) is cured by moving its own pin.
 
 ---
 
