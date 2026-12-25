@@ -1,0 +1,11 @@
+GPU0:
+	vendorID = 0x8086
+	deviceID = 0x46a6
+	deviceType = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+	deviceName = Intel(R) Graphics (ADL GT2)
+memoryHeaps: count = 1
+	memoryHeaps[0]:
+		size   = 25769803776 (0x600000000) (24.00 GiB)
+		flags: count = 1
+			MEMORY_HEAP_DEVICE_LOCAL_BIT
+memoryTypes: count = 1

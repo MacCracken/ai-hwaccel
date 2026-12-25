@@ -21,8 +21,8 @@ mitigations in `ai-hwaccel`.
    saved profile.
 5. **Writing files** — none since 2.5.1. Through 2.5.0 the opt-in disk cache
    (`disk_cached_get`) wrote `~/.cache/ai-hwaccel/registry.json`, or
-   `/tmp/ai-hwaccel-cache.json` when `HOME` was unset; it now caches in
-   memory only.
+   `/tmp/ai-hwaccel-cache.json` when `HOME` was unset; it was removed in
+   2.6.0.
 
 There is no network access.
 

@@ -1,0 +1,18 @@
+GPU0:
+	vendorID = 0x10de
+	deviceID = 0x2206
+	deviceName = NVIDIA GeForce RTX 3080
+memoryHeaps: count = 3
+	memoryHeaps[0]:
+		size   = 10737418240 (0x280000000) (10.00 GiB)
+		flags: count = 1
+			MEMORY_HEAP_DEVICE_LOCAL_BIT
+	memoryHeaps[1]:
+		size   = 16722354176 (0x3e4c00000) (15.57 GiB)
+		flags:
+			None
+	memoryHeaps[2]:
+		size   = 257949696 (0x0f600000) (246.00 MiB)
+		flags: count = 1
+			MEMORY_HEAP_DEVICE_LOCAL_BIT
+memoryTypes: count = 1

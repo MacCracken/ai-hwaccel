@@ -1,0 +1,15 @@
+GPU0
+VkPhysicalDeviceProperties:
+	vendorID       = 0x8086
+	deviceID       = 0x5917
+	deviceType     = INTEGRATED_GPU
+	deviceName     = Intel(R) UHD Graphics 620 (Kabylake GT2)
+VkPhysicalDeviceMemoryProperties:
+	memoryHeapCount       = 1
+	memoryHeaps[0] :
+		size          = 6182666240 (0x1708ea000) (5.76 GiB)
+		flags:
+			VK_MEMORY_HEAP_DEVICE_LOCAL_BIT
+	memoryTypeCount       = 1
+	memoryTypes[0] :
+		heapIndex     = 0

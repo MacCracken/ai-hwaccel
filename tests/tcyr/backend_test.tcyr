@@ -35,10 +35,22 @@ include "src/detect/amd_xdna.cyr"
 include "src/detect/edge.cyr"
 include "src/detect/cloud_asic.cyr"
 
+# The file at `path` (a cstr, relative to the repository root) as a Str; a
+# failed assertion and "" when it is missing.
+fn _fixture(path) {
+    var cap = 65536;
+    var buf = alloc(cap);
+    var n = file_read_all(path, buf, cap - 1);
+    assert_gt(n, 0, path);
+    if (n <= 0) { return str_from(""); }
+    store8(buf + n, 0);
+    return str_new(buf, n);
+}
+
 # --- Apple macOS output parsing ---
 
 fn test_apple_macos_parse() {
-    var hw = str_from("Hardware Overview:\n  Chip: Apple M4 Pro\n  Memory: 36 GB\n  Cores: 14\n");
+    var hw = _fixture("tests/fixtures/system-profiler/from-docs/m4-pro.txt");
     var profiles = vec_new();
     _parse_apple_macos(hw, profiles);
 
@@ -56,8 +68,21 @@ fn test_apple_macos_parse() {
     return 0;
 }
 
+# A real capture from an M5 Pro, a chip newer than any the ANE sizes name.
+fn test_apple_m5_capture() {
+    var profiles = vec_new();
+    _parse_apple_macos(_fixture("tests/fixtures/system-profiler/m5-pro.txt"), profiles);
+    assert_eq(vec_len(profiles), 2, "M5 Pro: Metal and ANE");
+    if (vec_len(profiles) != 2) { return 0; }
+    var gpu = vec_get(profiles, 0);
+    assert_streq(profile_device_name(gpu), "Apple M5 Pro", "M5 Pro: name");
+    assert_eq(profile_memory_bytes(gpu), 48 * BYTES_PER_GIB, "M5 Pro: hw.memsize's 48 GiB");
+    assert_eq(profile_memory_bytes(vec_get(profiles, 1)), 8 * BYTES_PER_GIB, "M5 Pro: the newest ANE figure");
+    return 0;
+}
+
 fn test_apple_m2_ane() {
-    var hw = str_from("  Chip: Apple M2\n  Memory: 16 GB\n");
+    var hw = _fixture("tests/fixtures/system-profiler/from-docs/m2.txt");
     var profiles = vec_new();
     _parse_apple_macos(hw, profiles);
 
@@ -66,15 +91,11 @@ fn test_apple_m2_ane() {
     return 0;
 }
 
-# An Intel Mac's system_profiler output has no `Chip:` line: no Metal GPU and
+# A real Intel Mac's system_profiler output has no `Chip:` line: no Metal GPU and
 # no Neural Engine (2.5.1; through 2.5.0 both appeared, named "Apple Silicon"
 # and sized by the Mac's RAM).
 fn test_apple_intel_mac() {
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, "Hardware Overview:\n  Model Name: MacBook Pro\n");
-    str_builder_add_cstr(sb, "  Processor Name: Quad-Core Intel Core i7\n");
-    str_builder_add_cstr(sb, "  Processor Speed: 2.3 GHz\n  Memory: 32 GB\n");
-    var hw = str_builder_build(sb);
+    var hw = _fixture("tests/fixtures/system-profiler/intel-i7-7820hq.txt");
     var profiles = vec_new();
     _parse_apple_macos(hw, profiles);
     assert_eq(vec_len(profiles), 0, "Intel Mac: no Apple GPU or ANE");
@@ -146,11 +167,7 @@ fn test_intel_profiles() {
 # device, strings quoted. Not a capture from hardware.
 
 fn test_xpu_smi_dump() {
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, "Device ID,Device Name,Memory Physical Size,PCI Device ID\n");
-    str_builder_add_cstr(sb, "0,\"Intel(R) Data Center GPU Max 1550\",\"131072.00 MiB\",\"0x0bd5\"\n");
-    str_builder_add_cstr(sb, "1,\"Intel(R) Data Center GPU Max 1550\",\"131072.00 MiB\",\"0x0bd5\"\n");
-    var out = str_builder_build(sb);
+    var out = _fixture("tests/fixtures/xpu-smi/from-docs/discovery-dump-max1550-x2.csv");
     var profs = vec_new();
     var w = vec_new();
     assert_eq(parse_xpu_smi_dump(out, profs, w), 2, "max 1550 x2: two profiles");
@@ -167,11 +184,7 @@ fn test_xpu_smi_dump() {
 # Columns are found by label, in any order; N/A falls back (16 GiB, row index);
 # CRLF lines and a comma inside a quoted name parse.
 fn test_xpu_smi_dump_order_and_gaps() {
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, "Device Name,PCI Device ID,Device ID,Memory Physical Size\r\n");
-    str_builder_add_cstr(sb, "\"Intel(R) Arc(TM) A770 Graphics\",\"0x56a0\",N/A,\"N/A\"\r\n");
-    str_builder_add_cstr(sb, "\"Intel(R) Graphics, rev 2\",\"N/A\",3,\"16384.00 MiB\"\r\n");
-    var out = str_builder_build(sb);
+    var out = _fixture("tests/fixtures/xpu-smi/from-docs/discovery-dump-reordered-crlf.csv");
     var profs = vec_new();
     assert_eq(parse_xpu_smi_dump(out, profs, vec_new()), 2, "reordered: two profiles");
     var a = vec_get(profs, 0);
@@ -192,13 +205,13 @@ fn test_xpu_smi_dump_order_and_gaps() {
 fn test_xpu_smi_dump_errors() {
     var w = vec_new();
     var profs = vec_new();
-    var err = str_from("Error: XPUM Service Status Error. \n");
+    var err = _fixture("tests/fixtures/xpu-smi/from-docs/error-service-status.txt");
     assert_eq(parse_xpu_smi_dump(err, profs, w), 0, "service error: no profile");
     assert_eq(vec_len(w), 1, "service error: one warning");
     assert_eq(warning_code(vec_get(w, 0)), HWA_ERR_PARSE, "service error: a parse warning");
     var w2 = vec_new();
     assert_eq(parse_xpu_smi_dump(str_from(""), profs, w2), 0, "empty: no profile");
-    var hdr = str_from("Device ID,Device Name,Memory Physical Size,PCI Device ID\n");
+    var hdr = _fixture("tests/fixtures/xpu-smi/from-docs/discovery-dump-no-device.csv");
     assert_eq(parse_xpu_smi_dump(hdr, profs, w2), 0, "header only: no profile");
     assert_eq(vec_len(w2), 0, "empty, header only: no warning");
     assert_eq(vec_len(profs), 0, "nothing pushed");
@@ -210,13 +223,10 @@ fn test_xpu_smi_dump_errors() {
 # (2.5.5). So does a row with neither a name nor a PCI Device ID.
 fn test_xpu_smi_dump_not_a_row() {
     var hdr = "Device ID,Device Name,Memory Physical Size,PCI Device ID\n";
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, hdr);
-    str_builder_add_cstr(sb, "0,\"Intel(R) Arc(TM) A770 Graphics\",\"16288.00 MiB\",\"0x56a0\"\n");
-    str_builder_add_cstr(sb, "Warning: the XPU Manager daemon is not running\n");
+    var out = _fixture("tests/fixtures/xpu-smi/from-docs/discovery-dump-daemon-warning.csv");
     var profs = vec_new();
     var w = vec_new();
-    assert_eq(parse_xpu_smi_dump(str_builder_build(sb), profs, w), 1, "trailing message: one profile");
+    assert_eq(parse_xpu_smi_dump(out, profs, w), 1, "trailing message: one profile");
     assert_eq(vec_len(w), 1, "trailing message: one warning");
     if (vec_len(w) == 1) { assert_eq(warning_code(vec_get(w, 0)), HWA_ERR_PARSE, "trailing message: a parse warning"); }
     var sb2 = str_builder_new();
@@ -243,17 +253,14 @@ fn test_xpu_memory_bytes() {
 # A run that failed is reported once, by its exit-status warning: its output
 # is parsed without the parse warning its error text would add (2.5.5).
 fn test_xpu_take_output() {
-    var err = str_from("Error: XPUM Service Status Error. \n");
+    var err = _fixture("tests/fixtures/xpu-smi/from-docs/error-service-status.txt");
     var w = vec_new();
     assert_eq(xpu_take_output(err, 1, vec_new(), w), 0, "failed run: no profile");
     assert_eq(vec_len(w), 0, "failed run: no parse warning");
     var w2 = vec_new();
     assert_eq(xpu_take_output(err, 0, vec_new(), w2), 0, "exit 0: no profile");
     assert_eq(vec_len(w2), 1, "exit 0: the parse warning");
-    var rsb = str_builder_new();
-    str_builder_add_cstr(rsb, "Device ID,Device Name,Memory Physical Size,PCI Device ID\n");
-    str_builder_add_cstr(rsb, "0,\"Intel(R) Arc(TM) A770 Graphics\",\"16288.00 MiB\",\"0x56a0\"\n");
-    var rows = str_builder_build(rsb);
+    var rows = _fixture("tests/fixtures/xpu-smi/from-docs/discovery-dump-arc-a770.csv");
     assert_eq(xpu_take_output(rows, 1, vec_new(), vec_new()), 1, "failed run: rows still count");
     assert_eq(xpu_take_output(0, 0, vec_new(), w2), 0, "no output: nothing");
     return 0;
@@ -281,36 +288,27 @@ fn test_asic_size_bytes() {
 }
 
 fn test_cloud_asic_memory_parse() {
-    var cs = str_from("System: CS-2\nMemory: 40 GB\nMemory bandwidth: 20 PB/s\n");
+    var cs = _fixture("tests/fixtures/cerebras-cli/from-docs/system-info-cs2.txt");
     assert_eq(parse_cerebras_memory(cs), 40 * BYTES_PER_GIB, "cerebras: 40 GB, the rate line skipped");
     var none = parse_cerebras_memory(str_from("System: CS-2\n"));
     assert_eq(none, 44 * BYTES_PER_GIB, "cerebras: no memory line: 44 GiB");
-    assert_eq(parse_gcinfo_memory(str_from("IPU: 0\nSRAM: 896 MB\n")), 896 * 1024 * 1024, "graphcore: SRAM: 896 MB");
+    var gc = _fixture("tests/fixtures/gc-info/from-docs/device-info.txt");
+    assert_eq(parse_gcinfo_memory(gc), 896 * 1024 * 1024, "graphcore: SRAM: 896 MB");
     assert_eq(parse_gcinfo_memory(str_from("memory: 1800 MB\n")), 1800 * 1024 * 1024, "graphcore: memory: 1800 MB");
     assert_eq(parse_gcinfo_memory(str_from("")), 900 * 1024 * 1024, "graphcore: nothing: 900 MiB");
     # The found forms say whether a size was there at all, which is what a
     # failed run's output needs to count as a device.
     assert_eq(cerebras_memory_found(cs), 40 * BYTES_PER_GIB, "cerebras found: 40 GB");
-    var cserr = str_from("cerebras_cli: error: cannot connect\n");
+    var cserr = _fixture("tests/fixtures/cerebras-cli/from-docs/error-cannot-connect.txt");
     assert_eq(cerebras_memory_found(cserr), 0, "cerebras found: an error names no size");
     assert_eq(cerebras_memory_found(str_from("System: CS-2\n")), 0, "cerebras found: no memory line");
-    var gcerr = str_from("Error: no IPU devices found\n");
+    var gcerr = _fixture("tests/fixtures/gc-info/from-docs/error-no-device.txt");
     assert_eq(gcinfo_memory_found(gcerr), 0, "graphcore found: an error names no size");
-    assert_eq(gcinfo_memory_found(str_from("SRAM: 896 MB\n")), 896 * 1024 * 1024, "graphcore found: SRAM: 896 MB");
+    assert_eq(gcinfo_memory_found(gc), 896 * 1024 * 1024, "graphcore found: SRAM: 896 MB");
     return 0;
 }
 
 # --- neuron-ls --json-output (2.5.5) ---
-
-fn _fixture(path) {
-    var cap = 65536;
-    var buf = alloc(cap);
-    var n = file_read_all(path, buf, cap - 1);
-    assert_gt(n, 0, path);
-    if (n <= 0) { return str_from(""); }
-    store8(buf + n, 0);
-    return str_new(buf, n);
-}
 
 # The documented shape (no "model" key, pretty-printed, nc_count far from the
 # device's first key) parses: through 2.5.4 it gave no device at all. Ids are
@@ -320,7 +318,7 @@ fn test_neuron_ls_documented() {
     vec_push(p, profile_cpu(16 * BYTES_PER_GIB));
     vec_push(p, profile_gaudi(0, GAUDI2));
     var w = vec_new();
-    var doc = _fixture("tests/fixtures/from-docs/neuron-ls-trn1.json");
+    var doc = _fixture("tests/fixtures/neuron-ls/from-docs/trn1.json");
     assert_eq(parse_neuron_ls_json(doc, NEURON_TRAINIUM, p, w), 2, "trn1: two devices");
     assert_eq(vec_len(w), 0, "trn1: no warning");
     if (vec_len(p) != 4) { return 0; }
@@ -333,7 +331,7 @@ fn test_neuron_ls_documented() {
     assert_eq(profile_neuron_chip(a), NEURON_TRAINIUM, "trn1: chip from DMI");
     assert_streq(profile_device_name(a), "AWS Trainium", "trn1: name");
     var p2 = vec_new();
-    var trn2 = _fixture("tests/fixtures/from-docs/neuron-ls-trn2.json");
+    var trn2 = _fixture("tests/fixtures/neuron-ls/from-docs/trn2.json");
     assert_eq(parse_neuron_ls_json(trn2, NEURON_TRAINIUM, p2, w), 2, "trn2: two devices");
     if (vec_len(p2) == 2) {
         assert_eq(profile_neuron_cores(vec_get(p2, 1)), 8, "trn2: 8 NeuronCores");
@@ -469,7 +467,7 @@ fn test_neuron_ls_instance_shape() {
         assert_eq(profile_memory_bytes(b), profile_memory_bytes(fb), "neuron-ls and the fallback agree");
     }
     var p2 = vec_new();
-    var trn2 = _fixture("tests/fixtures/from-docs/neuron-ls-trn2.json");
+    var trn2 = _fixture("tests/fixtures/neuron-ls/from-docs/trn2.json");
     _neuron_ls_parse(trn2, NEURON_TRAINIUM, &sh, p2, vec_new());
     if (vec_len(p2) == 2) {
         _neuron_shape_is(vec_get(p2, 1), NEURON_TRAINIUM, 8, 96, "trn2 fixture: what neuron-ls says");
@@ -574,9 +572,9 @@ fn test_asahi_ane() {
 # identically: same types, names and memory.
 fn test_apple_native_matches_system_profiler() {
     var native = vec_new();
-    apple_emit_silicon(native, "Apple M4 Pro", 36 * BYTES_PER_GIB);
+    apple_emit_silicon(native, "Apple M5 Pro", 51539607552);
     var parsed = vec_new();
-    _parse_apple_macos(str_from("  Chip: Apple M4 Pro\n  Memory: 36 GB\n"), parsed);
+    _parse_apple_macos(_fixture("tests/fixtures/system-profiler/m5-pro.txt"), parsed);
     assert_eq(vec_len(parsed), vec_len(native), "same profile count");
     var i = 0;
     var diffs = 0;
@@ -624,6 +622,7 @@ fn test_apple_no_exec_spawns_nothing() {
 alloc_init();
 
 test_apple_macos_parse();
+test_apple_m5_capture();
 test_apple_m2_ane();
 test_apple_intel_mac();
 test_apple_silicon_brand();

@@ -121,9 +121,9 @@ while (1 == 1) {
 ```
 
 `cached_invalidate(c)` forces the next `cached_get` to re-detect (after a
-GPU reset, for example). `disk_cached_new(ttl)` / `disk_cached_get(c)` are
-deprecated (2.5.1): they wrote a file they never read back, and now cache in
-memory exactly as `cached_*` does. They are removed in 2.6.0.
+GPU reset, for example). `disk_cached_new`, `disk_cached_get` and
+`disk_cached_invalidate`, deprecated in 2.5.1, are gone since 2.6.0: use the
+`cached_*` functions, which behave the same.
 
 ## Selective detection
 

@@ -1,0 +1,15 @@
+GPU0:
+	vendorID = 0x8086
+	deviceID = 0x56a0
+	deviceType = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+	deviceName = Intel(R) Arc(tm) A770 Graphics (DG2)
+memoryHeaps: count = 2
+	memoryHeaps[0]:
+		size   = 16225243136 (0x3c71c0000) (15.11 GiB)
+		flags: count = 1
+			MEMORY_HEAP_DEVICE_LOCAL_BIT
+	memoryHeaps[1]:
+		size   = 50331648000 (0xbb8000000) (46.88 GiB)
+		flags:
+			None
+memoryTypes: count = 1

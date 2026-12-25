@@ -98,6 +98,7 @@ fn _family_builder_mask(family) {
         mask = builder_with(mask, BACKEND_APPLE);
         mask = builder_with(mask, BACKEND_INTEL_ONEAPI);
         mask = builder_with(mask, BACKEND_WINDOWS);
+        mask = builder_with(mask, BACKEND_AGNOS_GPU);
         return mask;
     }
     if (family == FAMILY_NPU) {

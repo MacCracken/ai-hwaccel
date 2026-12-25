@@ -250,12 +250,41 @@ fn detect_graphcore(profiles, warnings) {
     return detect_graphcore_opts(profiles, warnings, 1);
 }
 
-fn detect_groq(profiles, warnings) {
-    if (has_dev_device("groq") == 1) {
-        var p = profile_new(ACCEL_GROQ, 0, 230 * 1024 * 1024);
+# --- Groq ---
+
+# A GroqCard's PCI IDs, which Groq's own tooling counts cards by (groqflow's
+# get_num_chips_available: "1de0:0000", one chip a card).
+enum GroqPci {
+    PCI_VENDOR_GROQ = 0x1DE0;
+    PCI_DEVICE_GROQ = 0x0000;
+}
+
+# One profile per GroqCard in the kernel's PCI device list `pci_list` (a cstr,
+# see pci_list_find), unavailable while no driver is bound to it. Else one for
+# a groq* node in directory `dev` (a cstr): that was the only check through
+# 2.5.7, but no public source names the nodes Groq's driver creates, and one
+# node said nothing about how many cards there are. Returns the number pushed.
+fn detect_groq_at(profiles, dev, pci_list) {
+    var bound = vec_new();
+    var n = pci_list_find(pci_list, PCI_VENDOR_GROQ, PCI_DEVICE_GROQ, bound);
+    var on_pci = n;
+    if (n == 0) { n = has_dev_device_at(dev, "groq"); }
+    var i = 0;
+    while (i < n) {
+        var p = profile_new(ACCEL_GROQ, i, 230 * 1024 * 1024);
         profile_set_device_name(p, "Groq LPU");
         profile_set_compute_cap(p, "LPU");
+        if (on_pci > 0) {
+            profile_set_pci_id(p, pci_id_make(PCI_VENDOR_GROQ, PCI_DEVICE_GROQ));
+            profile_set_available(p, vec_get(bound, i));
+        }
         vec_push(profiles, p);
+        i = i + 1;
     }
+    return n;
+}
+
+fn detect_groq(profiles, warnings) {
+    detect_groq_at(profiles, "/dev", "/proc/bus/pci/devices");
     return 0;
 }

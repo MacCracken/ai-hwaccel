@@ -13,6 +13,29 @@ fn _qualcomm_profile(dev_id) {
     return p;
 }
 
+# 1 when directory `dir` holds an entry `leaf` (cstrs). The path is joined on
+# the stack, so a probe keeps nothing on the heap; one of 256 bytes or more is
+# not looked up.
+fn _dir_has(dir, leaf) {
+    var path[256];
+    var dn = strlen(dir);
+    var ln = strlen(leaf);
+    if (dn + ln + 2 > 256) { return 0; }
+    memcpy(&path, dir, dn);
+    store8(&path + dn, 47);
+    memcpy(&path + dn + 1, leaf, ln);
+    store8(&path + dn + 1 + ln, 0);
+    return aihw_path_exists(&path);
+}
+
+# 1 when the out-of-tree qaic driver's nodes are there: a qaic class in `cls`
+# or a qaic_* node in `dev` (cstrs: "/sys/class" and "/dev", or a test's fake
+# tree).
+fn qualcomm_dev_present_at(cls, dev) {
+    if (_dir_has(cls, "qaic") == 1) { return 1; }
+    return has_dev_device_at(dev, "qaic_");
+}
+
 # One profile per qaic node of the accel class at `root` (a cstr; see
 # tpu.cyr), where the in-tree qaic driver (Linux 6.4+) registers each card.
 # Through 2.5.4 only /sys/class/qaic and /dev/qaic_* were checked, and a qaic
@@ -27,41 +50,67 @@ fn detect_qualcomm_at(root, profiles) {
         i = i + 1;
     }
     if (n > 0) { return n; }
-    var found = 0;
-    if (aihw_path_exists("/sys/class/qaic") == 1) { found = 1; }
-    if (found == 0) {
-        if (has_dev_device("qaic_") == 1) { found = 1; }
-    }
-    if (found == 1) { vec_push(profiles, _qualcomm_profile(0)); }
-    return found;
+    if (qualcomm_dev_present_at("/sys/class", "/dev") == 0) { return 0; }
+    vec_push(profiles, _qualcomm_profile(0));
+    return 1;
+}
+
+# 1 when an Exynos NPU's nodes are in `cls` or `dev` (cstrs: "/sys/class" and
+# "/dev", or a test's fake tree). Samsung's NPU driver registers a device of
+# its vision4linux class with the fixed minor 10, so the node is vertex10
+# (drivers/vision in the Exynos 9820 and Galaxy S20 kernel sources). Only that
+# minor counts: the class also names other vision processors vertex<N>.
+# Through 2.5.7 only samsung_npu names were looked for, which no driver source
+# we found creates; the first of them is still checked, without the listing of
+# /dev that a prefix takes.
+fn samsung_npu_present_at(cls, dev) {
+    if (_dir_has(cls, "vision4linux/vertex10") == 1) { return 1; }
+    if (_dir_has(dev, "vertex10") == 1) { return 1; }
+    if (_dir_has(cls, "misc/samsung_npu") == 1) { return 1; }
+    return _dir_has(dev, "samsung_npu0");
+}
+
+# Push one profile when samsung_npu_present_at; returns the number pushed.
+fn detect_samsung_npu_at(cls, dev, profiles) {
+    if (samsung_npu_present_at(cls, dev) == 0) { return 0; }
+    var p = profile_new(ACCEL_SAMSUNG_NPU, 0, 2 * BYTES_PER_GIB);
+    profile_set_device_name(p, "Samsung Exynos NPU");
+    profile_set_compute_cap(p, "Exynos AI");
+    vec_push(profiles, p);
+    return 1;
 }
 
 fn detect_samsung_npu(profiles, warnings) {
-    var found = 0;
-    if (aihw_path_exists("/sys/class/misc/samsung_npu") == 1) { found = 1; }
-    if (found == 0) {
-        if (has_dev_device("samsung_npu") == 1) { found = 1; }
-    }
-    if (found == 1) {
-        var p = profile_new(ACCEL_SAMSUNG_NPU, 0, 2 * BYTES_PER_GIB);
-        profile_set_device_name(p, "Samsung Exynos NPU");
-        profile_set_compute_cap(p, "Exynos AI");
-        vec_push(profiles, p);
-    }
+    detect_samsung_npu_at("/sys/class", "/dev", profiles);
     return 0;
 }
 
+# 1 when a MediaTek APU's nodes are in `cls` or `dev` (as above). MediaTek's
+# APUSYS driver creates /dev/apusys, a misc device since its version 2 and one
+# of its own class, apusysdrv, before that; the MDLA driver of the chips
+# before APUSYS creates /dev/mdlactl (Xiaomi's kernel sources and MediaTek's
+# Android sepolicy). Through 2.5.7 only mtk_apu and mtk_mdla* were looked for,
+# which no driver source we found creates; the first of them is still checked.
+fn mediatek_apu_present_at(cls, dev) {
+    if (_dir_has(dev, "apusys") == 1) { return 1; }
+    if (_dir_has(dev, "mdlactl") == 1) { return 1; }
+    if (_dir_has(cls, "misc/apusys") == 1) { return 1; }
+    if (_dir_has(cls, "apusysdrv/apusys") == 1) { return 1; }
+    if (_dir_has(cls, "misc/mtk_apu") == 1) { return 1; }
+    return _dir_has(dev, "mtk_mdla0");
+}
+
+# Push one profile when mediatek_apu_present_at; returns the number pushed.
+fn detect_mediatek_apu_at(cls, dev, profiles) {
+    if (mediatek_apu_present_at(cls, dev) == 0) { return 0; }
+    var p = profile_new(ACCEL_MEDIATEK_APU, 0, 2 * BYTES_PER_GIB);
+    profile_set_device_name(p, "MediaTek APU");
+    profile_set_compute_cap(p, "MDLA");
+    vec_push(profiles, p);
+    return 1;
+}
+
 fn detect_mediatek_apu(profiles, warnings) {
-    var found = 0;
-    if (aihw_path_exists("/sys/class/misc/mtk_apu") == 1) { found = 1; }
-    if (found == 0) {
-        if (has_dev_device("mtk_mdla") == 1) { found = 1; }
-    }
-    if (found == 1) {
-        var p = profile_new(ACCEL_MEDIATEK_APU, 0, 2 * BYTES_PER_GIB);
-        profile_set_device_name(p, "MediaTek APU");
-        profile_set_compute_cap(p, "MDLA");
-        vec_push(profiles, p);
-    }
+    detect_mediatek_apu_at("/sys/class", "/dev", profiles);
     return 0;
 }

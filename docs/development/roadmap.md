@@ -13,8 +13,8 @@ benchmark review (`./scripts/bench-history.sh`), and the bundle is written with
 ## With the next cyrius pin
 
 Three problems reported to cyrius are still open at 6.7.24, checked when 2.5.7
-moved the pin. Check them again with each new pin; every issue has the command
-that shows it. 6.8.0 and 6.8.1 are out and were not looked at.
+moved the pin; 2.6.0 keeps it. Check them again with each new pin; every issue
+has the command that shows it. 6.8.0 and 6.8.1 are out and were not looked at.
 
 - **A first `getenv` on two threads**
   (`issues/2026-10-29-cyrius-env-load-first-getenv-race.md`). When fixed, remove
@@ -37,38 +37,24 @@ only there.
 
 ---
 
-## 2.6.x — Platform validation, fixture-first
+## 2.6.x — Confirmed on real hardware
 
-Implement or lock each detection path against a captured fixture first (no
-hardware needed: `tests/fixtures/` or inline strings), then confirm on real
-hardware when access happens. Missing hardware never blocks the source-side
-work.
+2.6.0 did the part that needs no hardware: every parser reads a fixture file,
+and every detector runs in a test. What is left needs a machine we do not have.
+[`tests/fixtures/README.md`](../../tests/fixtures/README.md) has the command for
+each capture and where the file goes.
 
-- [ ] **Remove the deprecated functions** in 2.6.0:
-  - `disk_cached_new`, `disk_cached_get` and `disk_cached_invalidate`,
-    deprecated in 2.5.1, when they stopped writing a file they never read
-    back; they behave as `cached_registry_new`, `cached_get` and
-    `cached_invalidate`.
-  - `cmd_data_dir_arg`, deprecated in 2.5.5: in a library build the argv it
-    reads is the host program's. The CLI hands `--data-dir` to
-    `data_dir_set`.
-- [ ] **Fixtures for every parser.** `tests/fixtures/vulkaninfo/` holds real
-  captures (Renoir on Linux, UHD 600 on Windows). The other parsers are still
-  tested against inline strings in `gpu_parser_test.tcyr` and
-  `backend_test.tcyr`. Move those into per-backend fixture files, so a
-  contribution is "a capture of `<tool> <args>` on `<hardware>`, added to
-  `tests/fixtures/`".
 - [ ] **Captures from real hardware:**
   - [ ] NVIDIA H100 / A100 / GH200: `nvidia-smi` CSV (AWS p5 / GCP a3-high),
     including a real `pci.device_id` (the duplicate pass's key) and
     `pci.bus_id` (the NUMA and PCIe key since 2.5.5). GH200's unified memory
-    (`mem_bytes + 480 GiB`) is coded; a fixture locks it in. Also from 2.5.5,
+    (`mem_bytes + 480 GiB`) is coded; a capture locks it in. Also from 2.5.5,
     coded from documentation: `power.draw` decimals, `[N/A]` memory on GB10 /
     Jetson (sized from host RAM), a GPU whose memory cannot be read (listed
     unavailable), Blackwell bus widths by device-ID range, and the query
     without `compute_cap` for drivers before R510. `nvidia-smi nvlink -s` from
-    an NVLink host (the per-GPU, active-link parse; the fixtures in
-    `tests/fixtures/from-docs/` follow NVIDIA's documentation).
+    an NVLink host (the per-GPU, active-link parse; the files in
+    `tests/fixtures/nvidia-smi/from-docs/` follow NVIDIA's documentation).
   - [ ] AMD MI300X / MI250 and a Navi dGPU: `/sys/class/drm/*/device/*`,
     `pp_dpm_mclk` and the KFD topology nodes. 2.5.5 computes memory bandwidth
     from the top `pp_dpm_mclk` level with a memory-type multiplier, reads
@@ -88,12 +74,12 @@ work.
   - [ ] AWS Neuron trn1 / trn2 / inf2: `neuron-ls --json-output` from a real
     instance. 2.5.5 parses the keys AWS documents (`neuron_device`,
     `nc_count`, `memory_size`) and sizes the `/dev/neuron<N>` fallback from
-    the DMI product name (trn2: 8 cores, 96 GiB a device); the fixtures are
-    built from the documentation.
+    the DMI product name (trn2: 8 cores, 96 GiB a device).
   - [ ] Intel Gaudi 3: `hl-smi --query-aip` (AWS DL2), locking in that every
     HL-3xx board is a Gaudi 3, and the habanalabs accel-node fallback.
-  - [ ] Containers: a cgroup v1 and a v2 memory limit, to confirm the CPU
-    profile's cap (2.5.5) on Docker and Kubernetes.
+  - [ ] Containers: a cgroup v1 memory limit, and any limit under Kubernetes,
+    to confirm the CPU profile's cap (2.5.5). cgroup v2 under Docker is
+    confirmed: `docker run --memory 512m` reports 536870912 bytes (2.6.0).
   - [ ] Intel Data Center GPU Max: HBM vs DDR memory tiers, and
     `xpu-smi discovery --dump 1,2,16,24` from any oneAPI GPU. The parser
     (2.5.3) follows the XPU Manager V1.x user guide's CSV format and maps
@@ -106,32 +92,25 @@ work.
     duplicate pass drops).
   - [ ] Asahi Linux: `/proc/device-tree/compatible`, with the Honeykrisp
     capture above.
-- [ ] **Detectors no test ever runs.** `backend_test` covers these
-  accelerators' profiles, ranks and names, but nothing calls their `detect_*`
-  functions. Their parsing sits next to the tool and sysfs reads, so factor out
-  pure parsers first, then test them against fixtures (from vendor docs until
-  real captures exist):
-  - [ ] Cerebras WSE (`cloud_asic.cyr`): `/dev/cerebras*` + sysfs, and real
-    `cerebras_cli system-info` output. 2.5.5 factored out the memory parse and
-    tests it on samples synthesized from documentation.
-  - [ ] Graphcore IPU (`cloud_asic.cyr`): real `gc-info` output; the 2.5.5
-    parse is tested on samples synthesized from the public SDK documentation,
-    and the `/dev/ipu<N>` fallback no longer takes Intel IPU6 camera nodes.
-  - [ ] Groq LPU (`cloud_asic.cyr`): `/dev/groq*` sysfs. The driver is not in
-    public distros, but the sysfs format is documented.
-  - [ ] Qualcomm Cloud AI 100 (`edge.cyr`).
-  - [ ] Samsung NPU (`edge.cyr`): it probes `/sys/class/misc/samsung_npu`.
-    Confirm the node on an Exynos device (Galaxy S24+) or from Samsung's
-    documentation.
-  - [ ] MediaTek APU (`edge.cyr`): it probes `/sys/class/misc/mtk_apu`.
-    Confirm the node on a Dimensity device or from the NeuroPilot
-    documentation.
-- [ ] **An AGNOS GPU detector.** `BACKEND_AGNOS_GPU` / `ACCEL_AGNOS_GPU` are
-  declared (name, rank, throughput and training factor) but no detector exists,
-  so the backend never reports anything. What there is to read: the kernel's
-  `gpu_caps`#89 (`sys_gpu_caps`) gives eight numbers, among them whether the GPU
-  is armed, the back buffer's shape and the memory carve-out. It does not name
-  the GPU: that comes from PCI, read in userland.
+  - [ ] Cerebras WSE: `cerebras_cli system-info`, and what is in `/dev` and
+    `/sys` on a host with one.
+  - [ ] Graphcore IPU: `gc-info -d 0 -i`.
+- [ ] **Device nodes read from source, not seen on a device** (2.6.0):
+  - [ ] Samsung NPU: `/dev/vertex10`, class `vision4linux`, from the Exynos
+    9820 and Galaxy S20 kernel sources. Newer Exynos chips (Galaxy S24 and
+    later) may differ.
+  - [ ] MediaTek APU: `/dev/apusys` and `/dev/mdlactl`, from Xiaomi's kernel
+    sources and MediaTek's Android sepolicy.
+  - [ ] Groq: cards are counted by PCI ID 1de0:0000, as Groq's own `groqflow`
+    counts them. No public source names the nodes the driver creates, or the
+    driver.
+  - An Android app may not be allowed to see these nodes at all; nothing here
+    was run on Android.
+- [ ] **The AGNOS GPU on a machine that has one.** 2.6.0 reads the GPU from the
+  kernel's `gpu_caps` record. The record's parser is tested against made-up
+  records laid out as kernel 1.58.2 writes them, and QEMU has no GPU to offer.
+  Run `ai-hwaccel --table` on the AMD desktop that boots AGNOS: it should list
+  one `AGNOS GPU` with the memory the kernel's boot log gives.
 
 ---
 
@@ -224,8 +203,8 @@ scale.
 ## Looked at and not worth it
 
 - **Detectors for more vendors without a recorded capture.** Each one written
-  from documentation adds a guess that nothing checks, and six already wait for
-  their first test (above).
+  from documentation adds a guess that nothing checks, and the ones above
+  already wait for their first real device.
 
 ---
 

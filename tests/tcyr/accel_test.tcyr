@@ -1,6 +1,7 @@
-# accel_test.tcyr — the DRM accel class walk, the Cerebras and Graphcore
-# detectors and the interconnect pass (2.5.5), on fake sysfs, /dev and tool
-# trees this unit builds under /tmp and removes, and the parsers behind them.
+# accel_test.tcyr — the DRM accel class walk, the edge NPU, Groq, AGNOS GPU,
+# Cerebras and Graphcore detectors and the interconnect pass, on fake sysfs,
+# /dev and tool trees this unit builds under /tmp and removes, and the parsers
+# behind them.
 # Linux only: the tool tests run this binary again as a child
 # (/proc/self/exe) with PATH set to a directory of fake tools.
 
@@ -44,6 +45,7 @@ include "src/detect/numa.cyr"
 include "src/detect/interconnect.cyr"
 include "src/detect/disk.cyr"
 include "src/detect/environment.cyr"
+include "src/detect/agnos.cyr"
 include "src/registry.cyr"
 include "src/plan.cyr"
 include "src/training.cyr"
@@ -418,6 +420,270 @@ fn test_graphcore_dev_nodes() {
     return 0;
 }
 
+# --- Edge NPUs, Qualcomm's old nodes and Groq (2.6.0) ---
+
+# detect_samsung_npu_at's and detect_mediatek_apu_at's counts over class
+# directory `cls` and device directory `dev` (relative to the temp root).
+fn _npus(cls, dev, samsung) {
+    var p = vec_new();
+    var n = 0;
+    if (samsung == 1) {
+        n = detect_samsung_npu_at(_t_path(cls), _t_path(dev), p);
+    } else {
+        n = detect_mediatek_apu_at(_t_path(cls), _t_path(dev), p);
+    }
+    assert_eq(vec_len(p), n, "returns the number pushed");
+    return p;
+}
+
+fn test_samsung_npu_nodes() {
+    _t_dir("sn-none");
+    assert_eq(vec_len(_npus("sn-none", "sn-none", 1)), 0, "samsung: no node, no NPU");
+    assert_eq(vec_len(_npus("sn-missing", "sn-missing", 1)), 0, "samsung: no directory, no NPU");
+    # The vision class names other processors too, and vertex100 is not 10.
+    _t_dir("sn-dsp/vision4linux/vertex1");
+    _t_put("sn-dsp-dev/vertex1", "");
+    _t_put("sn-dsp-dev/vertex100", "");
+    assert_eq(vec_len(_npus("sn-dsp", "sn-dsp-dev", 1)), 0, "samsung: another vertex is no NPU");
+    _t_dir("sn-cls/vision4linux/vertex10");
+    var p = _npus("sn-cls", "sn-none", 1);
+    assert_eq(vec_len(p), 1, "samsung: vertex10 in the class");
+    var npu = vec_get(p, 0);
+    assert_eq(profile_accel_type(npu), ACCEL_SAMSUNG_NPU, "samsung: type");
+    assert(streq(profile_device_name(npu), "Samsung Exynos NPU") == 1, "samsung: name");
+    assert_eq(profile_shared_mem(npu), profile_memory_bytes(npu), "samsung: system RAM");
+    _t_put("sn-dev/vertex10", "");
+    assert_eq(vec_len(_npus("sn-none", "sn-dev", 1)), 1, "samsung: /dev/vertex10");
+    assert_eq(vec_len(_npus("sn-cls", "sn-dev", 1)), 1, "samsung: both nodes, one NPU");
+    _t_dir("sn-old/misc/samsung_npu");
+    assert_eq(vec_len(_npus("sn-old", "sn-none", 1)), 1, "samsung: the old misc name");
+    _t_put("sn-old-dev/samsung_npu0", "");
+    assert_eq(vec_len(_npus("sn-none", "sn-old-dev", 1)), 1, "samsung: the old /dev name");
+    return 0;
+}
+
+fn test_mediatek_apu_nodes() {
+    _t_dir("mt-none");
+    assert_eq(vec_len(_npus("mt-none", "mt-none", 0)), 0, "mediatek: no node, no APU");
+    assert_eq(vec_len(_npus("mt-missing", "mt-missing", 0)), 0, "mediatek: no directory, no APU");
+    # The vision DSP's own node, on chips with and without an APU.
+    _t_put("mt-vpu/vpu", "");
+    assert_eq(vec_len(_npus("mt-none", "mt-vpu", 0)), 0, "mediatek: /dev/vpu is no APU");
+    _t_put("mt-dev/apusys", "");
+    var p = _npus("mt-none", "mt-dev", 0);
+    assert_eq(vec_len(p), 1, "mediatek: /dev/apusys");
+    var apu = vec_get(p, 0);
+    assert_eq(profile_accel_type(apu), ACCEL_MEDIATEK_APU, "mediatek: type");
+    assert(streq(profile_device_name(apu), "MediaTek APU") == 1, "mediatek: name");
+    _t_put("mt-dev-mdla/mdlactl", "");
+    assert_eq(vec_len(_npus("mt-none", "mt-dev-mdla", 0)), 1, "mediatek: /dev/mdlactl");
+    _t_dir("mt-misc/misc/apusys");
+    assert_eq(vec_len(_npus("mt-misc", "mt-none", 0)), 1, "mediatek: apusys as a misc device");
+    _t_dir("mt-drv/apusysdrv/apusys");
+    assert_eq(vec_len(_npus("mt-drv", "mt-none", 0)), 1, "mediatek: apusys in its own class");
+    assert_eq(vec_len(_npus("mt-misc", "mt-dev", 0)), 1, "mediatek: several nodes, one APU");
+    _t_dir("mt-old/misc/mtk_apu");
+    assert_eq(vec_len(_npus("mt-old", "mt-none", 0)), 1, "mediatek: the old misc name");
+    _t_put("mt-old-dev/mtk_mdla0", "");
+    assert_eq(vec_len(_npus("mt-none", "mt-old-dev", 0)), 1, "mediatek: the old /dev name");
+    return 0;
+}
+
+# The out-of-tree qaic driver's nodes, the fallback when the accel class has
+# no qaic node.
+fn test_qualcomm_old_nodes() {
+    _t_dir("qc-none");
+    assert_eq(qualcomm_dev_present_at(_t_path("qc-none"), _t_path("qc-none")), 0, "qualcomm: none");
+    _t_dir("qc-cls/qaic");
+    assert_eq(qualcomm_dev_present_at(_t_path("qc-cls"), _t_path("qc-none")), 1, "qualcomm: a qaic class");
+    _t_put("qc-dev/qaic_aic100_0", "");
+    assert_eq(qualcomm_dev_present_at(_t_path("qc-none"), _t_path("qc-dev")), 1, "qualcomm: /dev/qaic_*");
+    return 0;
+}
+
+# A path too long for _dir_has's buffer is not looked up, and the longest that
+# fits is.
+fn test_dir_has_bounds() {
+    var root = _t_path("");
+    var fit = 254 - strlen(root);
+    var leaf = alloc(256);
+    memset(leaf, 97, 255);
+    store8(leaf + fit + 1, 0);
+    _t_put(leaf, "");
+    assert_eq(_dir_has(root, leaf), 0, "256 bytes: not looked up, though there");
+    store8(leaf + fit, 0);
+    assert_eq(_dir_has(root, leaf), 0, "255 bytes, no such file: not found");
+    _t_put(leaf, "");
+    assert_eq(_dir_has(root, leaf), 1, "255 bytes, there: found");
+    return 0;
+}
+
+# The driver flag of a card whose line ends `last` (a one-byte cstr) at byte
+# 4096, after a line that ends in the other kind.
+fn _pci_split_bound(last) {
+    var other = "\t";
+    if (streq(last, "\t") == 1) { other = "d"; }
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "00\t80860000\t0\t");
+    str_builder_add_cstr(sb, other);
+    str_builder_add_cstr(sb, "\n00\t1de00000\t");
+    # 28 bytes so far.
+    var i = 28;
+    while (i < 4095) {
+        str_builder_putc(sb, 48);
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, last);
+    str_builder_add_cstr(sb, "\n");
+    _t_put("pci-split", str_data(str_builder_build(sb)));
+    var bound = vec_new();
+    assert_eq(pci_list_find(_t_path("pci-split"), 0x1de0, 0, bound), 1, "a line across two pieces");
+    return vec_get(bound, 0);
+}
+
+fn test_pci_list() {
+    var real = "tests/fixtures/proc/bus-pci-devices-renoir.txt";
+    var b = vec_new();
+    assert_eq(pci_list_find(real, 0x1002, 0x1638, b), 1, "renoir: its GPU is listed");
+    assert_eq(vec_get(b, 0), 1, "renoir: amdgpu is bound");
+    var br = vec_new();
+    assert_eq(pci_list_find(real, 0x1022, 0x1631, br), 1, "renoir: the IOMMU is listed");
+    assert_eq(vec_get(br, 0), 0, "renoir: no driver on it");
+    assert_eq(pci_list_find(real, 0x1022, 0x1634, vec_new()), 3, "renoir: three PCIe ports with one ID");
+    assert_eq(pci_list_find(real, PCI_VENDOR_GROQ, PCI_DEVICE_GROQ, vec_new()), 0, "renoir: no Groq card");
+    assert_eq(pci_list_find(_t_path("pci-none"), 0x1002, 0x1638, vec_new()), 0, "no file: nothing");
+    # Every line of a file longer than the 4096-byte buffer, wherever a piece
+    # ends; the last line without its newline is cut short, so not counted.
+    var sb = str_builder_new();
+    var i = 0;
+    while (i < 300) {
+        str_builder_add_cstr(sb, "0");
+        var j = 0;
+        while (j < i % 7) {
+            str_builder_add_cstr(sb, "1");
+            j = j + 1;
+        }
+        str_builder_add_cstr(sb, "\t1de00000\t0\t               0\tdrv\n");
+        i = i + 1;
+    }
+    str_builder_add_cstr(sb, "0000\t1de00000\t0\t               0\tdrv");
+    _t_put("pci-long", str_data(str_builder_build(sb)));
+    assert_eq(pci_list_find(_t_path("pci-long"), 0x1de0, 0, vec_new()), 300, "300 lines: every one");
+    # Lines that are not the kernel's: no field, IDs of 9, 7 and 9 digits, a
+    # digit that is none, an ID and nothing after it before a good line; and
+    # capitals, which count.
+    var osb = str_builder_new();
+    str_builder_add_cstr(osb, "\n1de00000\n00\t1de000000\t0\tx\n00\t1de0000\t0\tx\n");
+    str_builder_add_cstr(osb, "00\t01de00000\t0\tx\n00\t1de0000g\t0\tx\n");
+    str_builder_add_cstr(osb, "00\t1de00000\n00\t1de00000\t0\tx\n");
+    str_builder_add_cstr(osb, "00\t1DE00000\t0\tx\n");
+    _t_put("pci-odd", str_data(str_builder_build(osb)));
+    var odd = _t_path("pci-odd");
+    assert_eq(pci_list_find(odd, 0x1de0, 0, vec_new()), 2, "odd lines: only the two well-formed ones");
+    assert_eq(pci_list_find(odd, 0x1de0, 15, vec_new()), 0, "a digit that is no hex digit matches nothing");
+    _t_put("pci-half", "00\t1de0\n00\t0000\t0\tx\n");
+    assert_eq(pci_list_find(_t_path("pci-half"), 0x1de0, 0, vec_new()), 0, "half an ID on each of two lines: none");
+    # The newline as the first byte of the second piece: the driver field is
+    # judged by the last byte of the first.
+    assert_eq(_pci_split_bound("\t"), 0, "a tab, then the piece ends: no driver");
+    assert_eq(_pci_split_bound("d"), 1, "a name, then the piece ends: a driver");
+    return 0;
+}
+
+fn test_groq() {
+    _t_dir("groq-none");
+    var none = _t_path("groq-none");
+    var cards = "tests/fixtures/proc/from-docs/bus-pci-devices-groq.txt";
+    var p = vec_new();
+    assert_eq(detect_groq_at(p, none, cards), 2, "groq: two cards on the PCI bus");
+    assert_eq(vec_len(p), 2, "groq: two profiles");
+    var g0 = vec_get(p, 0);
+    var g1 = vec_get(p, 1);
+    assert_eq(profile_accel_type(g0), ACCEL_GROQ, "groq: type");
+    assert_eq(profile_device_id(g1), 1, "groq: the second card's id");
+    assert_eq(profile_memory_bytes(g0), 230 * 1024 * 1024, "groq: 230 MiB of SRAM");
+    assert_eq(profile_pci_id(g0), pci_id_make(0x1de0, 0), "groq: PCI ID");
+    assert_eq(profile_available(g0), 1, "groq: a driver is bound");
+    assert_eq(profile_available(g1), 0, "groq: no driver, not available");
+    # A node counts only when no card is on the bus.
+    _t_put("groq-dev/groqA0", "");
+    var dev = _t_path("groq-dev");
+    assert_eq(detect_groq_at(vec_new(), dev, cards), 2, "groq: cards and a node, two cards");
+    var pn = vec_new();
+    assert_eq(detect_groq_at(pn, dev, _t_path("pci-none")), 1, "groq: a node alone, one card");
+    assert_eq(profile_available(vec_get(pn, 0)), 1, "groq: a node alone is available");
+    assert_eq(profile_pci_id(vec_get(pn, 0)), 0, "groq: a node alone has no PCI ID");
+    var real = "tests/fixtures/proc/bus-pci-devices-renoir.txt";
+    assert_eq(detect_groq_at(vec_new(), none, real), 0, "groq: neither: none");
+    return 0;
+}
+
+# --- AGNOS (2.6.0) ---
+
+# A gpu_caps record: `flags`, and with `vendor` above 0 the identity tier.
+fn _agc_rec(flags, vendor, device, vram_mb, tag) {
+    var r = alloc(AGC_SIZE + 8);
+    memset(r, 0, AGC_SIZE);
+    # What follows the record must not be read as part of the tag.
+    memset(r + AGC_SIZE, 88, 8);
+    store32(r + AGC_FLAGS, flags);
+    if (vendor > 0) {
+        store32(r + AGC_VENDOR, vendor);
+        store32(r + AGC_DEVICE, device);
+        store32(r + AGC_VRAM_MB, vram_mb);
+        memcpy(r + AGC_TAG, tag, strlen(tag));
+    }
+    return r;
+}
+
+# The one profile record `r` makes, asserting that it makes one.
+fn _agc_one(r, warns) {
+    var p = vec_new();
+    assert_eq(agnos_gpu_from_caps(r, p, warns), 1, "agnos: one GPU");
+    assert_eq(vec_len(p), 1, "agnos: one profile");
+    return vec_get(p, 0);
+}
+
+fn test_agnos_gpu() {
+    # What the kernel answers on its Renoir machine (gpu_caps_sys, AGNOS
+    # 1.58.2: vendor 0x1002, device 0x1638, the "gfx90c/DCN2.1" tag).
+    var w = vec_new();
+    var g = _agc_one(_agc_rec(31, 0x1002, 0x1638, 512, "gfx90c/DCN2.1"), w);
+    assert_eq(profile_accel_type(g), ACCEL_AGNOS_GPU, "agnos: type");
+    assert_eq(profile_memory_bytes(g), 512 * 1024 * 1024, "agnos: VRAM");
+    assert_eq(profile_shared_mem(g), 0, "agnos: VRAM is not system RAM");
+    assert_eq(profile_available(g), 1, "agnos: available");
+    assert_eq(profile_pci_id(g), pci_id_make(0x1002, 0x1638), "agnos: PCI ID");
+    assert(streq(profile_device_name(g), "AMD Radeon (gfx90c/DCN2.1)") == 1, "agnos: name");
+    assert(streq(profile_compute_cap(g), "gfx90c") == 1, "agnos: compute_cap is the gfx target");
+    assert_eq(vec_len(w), 0, "agnos: no warning");
+
+    # No GPU (QEMU), with whatever else the record holds.
+    var none = vec_new();
+    assert_eq(agnos_gpu_from_caps(_agc_rec(0, 0, 0, 0, ""), none, w), 0, "agnos: no GPU");
+    assert_eq(agnos_gpu_from_caps(_agc_rec(30, 0x1002, 0x1638, 512, "x"), none, w), 0, "agnos: bit 0 decides");
+    assert_eq(vec_len(none), 0, "agnos: no GPU, no profile");
+
+    # A kernel before the identity tier: a GPU, but no name or size.
+    var old = _agc_one(_agc_rec(1, 0, 0, 0, ""), w);
+    assert(streq(profile_device_name(old), "AGNOS GPU") == 1, "agnos: old kernel: plain name");
+    assert_eq(profile_pci_id(old), 0, "agnos: old kernel: no PCI ID");
+    assert_eq(profile_compute_cap(old), 0, "agnos: old kernel: no compute_cap");
+    assert_eq(profile_available(old), 0, "agnos: old kernel: size unknown, unavailable");
+    assert_eq(vec_len(w), 1, "agnos: old kernel: one warning");
+    assert(streq(warning_tool(vec_get(w, 0)), "agnos-gpu") == 1, "agnos: the warning names the backend");
+    _agc_one(_agc_rec(1, 0, 0, 0, ""), 0);
+
+    # A tag that fills its 16 bytes has no terminator.
+    var full = _agc_one(_agc_rec(1, 0x8086, 0x56a0, 4096, "gfx1100-DCN3.2.1"), w);
+    assert(streq(profile_device_name(full), "AGNOS GPU (gfx1100-DCN3.2.1)") == 1, "agnos: a 16-byte tag");
+    assert(streq(profile_compute_cap(full), "gfx1100-DCN3.2.1") == 1, "agnos: a tag without a slash");
+    # 0xFFFFFFFF MB would be a sign-extended load.
+    var big = _agc_one(_agc_rec(1, 0x1002, 1, 0x80000000, "gfx"), w);
+    assert(profile_memory_bytes(big) > 0, "agnos: VRAM is unsigned");
+    return 0;
+}
+
 # --- InfiniBand / RoCE ---
 
 fn test_ib_port_state() {
@@ -485,7 +751,7 @@ fn _nvl_fixture(path) {
 # two unbridged RTX 3090s were a 200 GB/s NVLink.
 fn test_nvlink_status() {
     var sio = system_io_new();
-    var unbridged = _nvl_fixture("tests/fixtures/from-docs/nvidia-smi-nvlink-s-3090-unbridged.txt");
+    var unbridged = _nvl_fixture("tests/fixtures/nvidia-smi/from-docs/nvlink-s-3090-unbridged.txt");
     assert_eq(parse_nvlink_status(unbridged, sio), 0, "unbridged 3090s: no NVLink");
     assert_eq(vec_len(sio_interconnects(sio)), 0, "unbridged 3090s: nothing added");
     var nsb = str_builder_new();
@@ -495,7 +761,7 @@ fn test_nvlink_status() {
     assert_eq(parse_nvlink_status(nvml, sio), 0, "an NVML message is not a link");
 
     var h = system_io_new();
-    var h100 = _nvl_fixture("tests/fixtures/from-docs/nvidia-smi-nvlink-s-h100.txt");
+    var h100 = _nvl_fixture("tests/fixtures/nvidia-smi/from-docs/nvlink-s-h100.txt");
     assert_eq(parse_nvlink_status(h100, h), 2, "H100 x2: one NVLink per GPU");
     var ics = sio_interconnects(h);
     if (vec_len(ics) == 2) {
@@ -638,6 +904,13 @@ test_accel_class_fallbacks();
 test_graphcore_dev_nodes();
 test_cloud_asic_no_exec();
 test_cloud_asic_tools();
+test_samsung_npu_nodes();
+test_mediatek_apu_nodes();
+test_qualcomm_old_nodes();
+test_dir_has_bounds();
+test_pci_list();
+test_groq();
+test_agnos_gpu();
 test_ib_port_state();
 test_infiniband_tree();
 test_nvlink_status();

@@ -7,7 +7,7 @@ How to run the tests, check detection on real hardware, and read the results.
 Run everything from the repository root (some tests read `tests/fixtures/`):
 
 ```sh
-cyrius test tests/tcyr                           # 2734 assertions in 19 units
+cyrius test tests/tcyr                           # 2882 assertions in 19 units
 cyrius fuzz                                      # the 8 fuzz harnesses
 for f in src/*.cyr src/detect/*.cyr; do cyrius lint --strict "$f"; done   # fails on a warning
 for f in src/*.cyr src/detect/*.cyr tests/tcyr/*.tcyr fuzz/*.fcyr benches/*.bcyr; do
@@ -26,12 +26,14 @@ A unit passes CI when it exits 0 and its last line reads
 
 ## Test categories
 
-Tests are 19 `.tcyr` units under `tests/tcyr/`, with 2734 assertions in total.
+Tests are 19 `.tcyr` units under `tests/tcyr/`, with 2882 assertions in total.
 Run them from the repository root, on Linux, with a `/tmp` that allows exec:
 `io_test`, `accel_test` and `system_test` write small fake tools and sysfs trees
 there and run them.
-The README's *Test units* table lists what each unit covers. Real tool output
-used as fixtures lives in `tests/fixtures/`.
+The README's *Test units* table lists what each unit covers. The tool output
+the parsers are tested against is in `tests/fixtures/`, one directory per tool;
+[its README](../../tests/fixtures/README.md) says which files are real captures
+and how to add one.
 
 | Suite | Location | What it tests |
 |---|---|---|
@@ -145,13 +147,14 @@ These need no tool:
 | Path | Backend |
 |---|---|
 | `/sys/class/drm/card*/device/{driver,vendor,device,mem_info_vram_total}` | AMD ROCm; the Vulkan sysfs scan |
-| `/sys/class/accel/accel*/device/{driver,tpu_version,chip_count}` | Google TPU, AMD XDNA |
-| `/sys/class/misc/intel_npu` | Intel NPU |
-| `/sys/class/qaic`, `/dev/qaic_*` | Qualcomm Cloud AI 100 |
-| `/sys/class/misc/samsung_npu` | Samsung NPU |
-| `/sys/class/misc/mtk_apu` | MediaTek APU |
+| `/sys/class/accel/accel*/device/{driver,vendor,tpu_version,chip_count}` | Google TPU, AMD XDNA, Intel NPU, Intel Gaudi, Qualcomm Cloud AI 100 |
+| `/sys/class/misc/intel_npu` | Intel NPU (fallback) |
+| `/sys/class/qaic`, `/dev/qaic_*` | Qualcomm Cloud AI 100 (fallback) |
+| `/dev/vertex10`, `/sys/class/vision4linux/vertex10` | Samsung NPU |
+| `/dev/apusys`, `/dev/mdlactl`, `/sys/class/{misc,apusysdrv}/apusys` | MediaTek APU |
+| `/proc/bus/pci/devices` | Groq (PCI ID 1de0:0000) |
 | `/dev/neuron*` + `/sys/devices/virtual/dmi/id/product_name` | AWS Neuron (fallback) |
-| `/dev/cerebras*`, `/dev/ipu*`, `/dev/groq*` | Cerebras, Graphcore (fallbacks), Groq |
+| `/dev/cerebras*`, `/dev/ipu*`, `/dev/groq*` | Cerebras, Graphcore, Groq (fallbacks) |
 | `/proc/meminfo` | CPU memory (Linux; macOS uses `sysctl hw.memsize`, Windows `GlobalMemoryStatusEx`) |
 
 ## CI matrix
@@ -163,8 +166,8 @@ These need no tool:
   checks the bundled binary's ELF machine, the JSON shape, `--version` and the
   Python API. The release workflow also runs its aarch64 binary on an arm64
   runner before it publishes.
-- `macos-14` (arm64): `macos-smoke` (2.5.4) installs the macOS wheel with
-  pip and runs its binary: the signature, JSON shape, logging, `--version`,
+- `macos-15` (arm64; `macos-14` through 2.5.7): `macos-smoke` (2.5.4) installs
+  the macOS wheel with pip and runs its binary: the signature, JSON shape, logging, `--version`,
   memory against `sysctl hw.memsize`, a Metal GPU whenever `system_profiler`
   lists a GPU, `--threaded` against the default run, and the Python API.
 - `windows-latest`: `windows-smoke` runs the cross-built EXE: JSON shape,

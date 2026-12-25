@@ -46,6 +46,7 @@ modules = [
     "src/detect/disk.cyr",
     "src/detect/environment.cyr",
     "src/detect/windows.cyr",
+    "src/detect/agnos.cyr",
     "src/registry.cyr",
     "src/plan.cyr",
     "src/training.cyr",

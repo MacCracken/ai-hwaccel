@@ -1,0 +1,10 @@
+GPU0:
+	vendorID   = 0x8086
+	deviceID   = 0x3185
+	deviceType = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+	deviceName = Intel(R) UHD Graphics 600
+VkPhysicalDeviceLayeredApiPropertiesKHR:
+	vendorID   = 0x1414
+	deviceID   = 0x008c
+	deviceType = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU
+	deviceName = Microsoft Direct3D12

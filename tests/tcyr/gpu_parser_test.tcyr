@@ -30,12 +30,32 @@ include "src/detect/gaudi.cyr"
 include "src/detect/neuron.cyr"
 include "src/detect/vulkan.cyr"
 
+# The file at `path` (a cstr, relative to the repository root) as a Str; a
+# failed assertion and "" when it is missing.
+fn _fixture(path) {
+    var cap = 262144;
+    var buf = alloc(cap);
+    var n = file_read_all(path, buf, cap - 1);
+    assert_gt(n, 0, path);
+    if (n <= 0) { return str_from(""); }
+    store8(buf + n, 0);
+    return str_new(buf, n);
+}
+
+# _fixture for a file of tests/fixtures/nvidia-smi/from-docs/.
+fn _nvsmi(name) {
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "tests/fixtures/nvidia-smi/from-docs/");
+    str_builder_add_cstr(sb, name);
+    return _fixture(str_data(str_builder_build(sb)));
+}
+
 # --- CUDA parsing tests ---
 
 # After a failed run (2.5.4) nvidia-smi's error text is no parse warning, and
 # a row it printed still counts.
 fn test_cuda_take_output() {
-    var err = str_from("NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver. Make sure that the latest NVIDIA driver is installed and running.\n"); #skip-lint
+    var err = _nvsmi("error-no-driver.txt");
     var p = vec_new();
     var w = vec_new();
     assert_eq(cuda_take_output(err, 1, p, w), 0, "failed run, error text: no profile");
@@ -43,7 +63,7 @@ fn test_cuda_take_output() {
     var w0 = vec_new();
     cuda_take_output(err, 0, vec_new(), w0);
     assert_eq(vec_len(w0), 1, "the same text from a run that succeeded: a parse warning");
-    var mixed = str_from("0, 24576, 1024, 23552, 8.9, 550.54, NVIDIA GeForce RTX 4090, 45, 120.5, 30, 1325\nUnable to determine the device handle for GPU0000:65:00.0: Unknown Error\n"); #skip-lint
+    var mixed = _nvsmi("query-rtx4090-and-lost-gpu.txt");
     var w2 = vec_new();
     assert_eq(cuda_take_output(mixed, 1, vec_new(), w2), 1, "failed run: the row it printed counts");
     assert_eq(vec_len(w2), 0, "failed run: its error line is no parse warning");
@@ -52,7 +72,7 @@ fn test_cuda_take_output() {
 }
 
 fn test_cuda_single_gpu() {
-    var csv = str_from("0, 24576, 1024, 23552, 8.9, 550.54, NVIDIA GeForce RTX 4090, 45, 120.5, 30, 1325");
+    var csv = _nvsmi("query-rtx4090.csv");
     var profiles = vec_new();
     var warnings = vec_new();
     parse_cuda_output(csv, profiles, warnings);
@@ -81,7 +101,7 @@ fn test_cuda_single_gpu() {
 # Grace LPDDR5X the GPU addresses coherently, and marks that part shared,
 # because the CPU profile counts it too (2.3.28). The first test of this path.
 fn test_cuda_gh200_unified() {
-    var csv = str_from("0, 97871, 0, 97871, 9.0, 550.54, NVIDIA GH200 480GB, 30, 0, 100, 1980");
+    var csv = _nvsmi("query-gh200-480gb.csv");
     var profiles = vec_new();
     var warnings = vec_new();
     parse_cuda_output(csv, profiles, warnings);
@@ -89,7 +109,7 @@ fn test_cuda_gh200_unified() {
     var p = vec_get(profiles, 0);
     assert_eq(profile_memory_bytes(p), 97871 * 1024 * 1024 + 480 * BYTES_PER_GIB, "hbm + grace");
     assert_eq(profile_shared_bytes(p), 480 * BYTES_PER_GIB, "grace part shared");
-    var a100 = str_from("0, 81920, 512, 81408, 8.0, 535.104.05, A100-SXM4-80GB, 35, 60, 5, 1593");
+    var a100 = _nvsmi("query-a100-sxm4-x2.csv");
     var p2 = vec_new();
     parse_cuda_output(a100, p2, warnings);
     assert_eq(profile_shared_bytes(vec_get(p2, 0)), 0, "a100 shares nothing");
@@ -97,7 +117,7 @@ fn test_cuda_gh200_unified() {
 }
 
 fn test_cuda_multi_gpu() {
-    var csv = str_from("0, 81920, 0, 81920, 8.0, 535.104.05, A100-SXM4-80GB, 35, 60, 0, 1593\n1, 81920, 512, 81408, 8.0, 535.104.05, A100-SXM4-80GB, 36, 62, 5, 1593"); #skip-lint
+    var csv = _nvsmi("query-a100-sxm4-x2.csv");
     var profiles = vec_new();
     var warnings = vec_new();
     parse_cuda_output(csv, profiles, warnings);
@@ -184,7 +204,7 @@ fn test_gaudi_gen_detection() {
 }
 
 fn test_gaudi_hl_smi_rows() {
-    var out = _vk_fixture("tests/fixtures/from-docs/hl-smi-query-aip.csv");
+    var out = _fixture("tests/fixtures/hl-smi/from-docs/query-aip.csv");
     var p = vec_new();
     var w = vec_new();
     assert_eq(parse_hl_smi_output(out, p, w), 3, "hl-smi: three cards");
@@ -417,7 +437,7 @@ fn test_cuda_unified_memory() {
     var w = vec_new();
     var p = vec_new();
     vec_push(p, profile_cpu(128 * BYTES_PER_GIB));
-    parse_cuda_output(str_from("0, [N/A], [N/A], [N/A], 12.1, 580.95.05, NVIDIA GB10, 41, 4.32, 0, [N/A], 0x2E1210DE"), p, w); #skip-lint
+    parse_cuda_output(_nvsmi("query-gb10.csv"), p, w);
     assert_eq(vec_len(p), 2, "GB10: the GPU kept");
     assert_eq(vec_len(w), 0, "GB10: no warning");
     if (vec_len(p) != 2) { return 0; }
@@ -429,11 +449,11 @@ fn test_cuda_unified_memory() {
     assert_eq(profile_shared_bytes(g), 128 * BYTES_PER_GIB, "GB10: all of it shared");
     assert_eq(profile_memory_bytes(vec_get(p, 0)), 128 * BYTES_PER_GIB, "the CPU profile untouched");
     var ns = vec_new();
-    parse_cuda_output(str_from("0, [Not Supported], 0, 0, 11.0, 580.00, NVIDIA Jetson Thor, 41, 4.32, 0, [N/A]"), ns, vec_new()); #skip-lint
+    parse_cuda_output(_nvsmi("query-jetson-thor.csv"), ns, vec_new());
     assert_eq(vec_len(ns), 1, "[Not Supported]: the GPU kept");
     var lw = vec_new();
     var lp = vec_new();
-    parse_cuda_output(str_from("[GPU is lost], [GPU is lost], [GPU is lost], [GPU is lost], [GPU is lost], [GPU is lost], [GPU is lost]"), lp, lw); #skip-lint
+    parse_cuda_output(_nvsmi("query-gpu-lost.csv"), lp, lw);
     assert_eq(vec_len(lp), 0, "lost GPU row skipped");
     assert_eq(vec_len(lw), 1, "lost GPU row warns");
     cuda_size_unified(p, 1, 0);
@@ -456,7 +476,7 @@ fn _warn_has(w, s) {
 fn test_cuda_mem_unreadable() {
     var bw = vec_new();
     var bp = vec_new();
-    parse_cuda_output(str_from("0, [Unknown Error], [N/A], [N/A], 9.0, 550.54, NVIDIA H100, 41, 4.32, 0, [N/A], 0x233010DE"), bp, bw); #skip-lint
+    parse_cuda_output(_nvsmi("query-h100-unknown-error.csv"), bp, bw);
     assert_eq(vec_len(bp), 1, "[Unknown Error]: the GPU kept");
     assert_eq(vec_len(bw), 1, "[Unknown Error]: a warning");
     if (vec_len(bp) != 1 || vec_len(bw) != 1) { return 0; }
@@ -471,18 +491,7 @@ fn test_cuda_mem_unreadable() {
     assert_eq(profile_shared_bytes(u), 0, "[Unknown Error]: nothing shared");
     # GPU 3 of a node, between two healthy ones; "0" and the other NVML
     # errors the same.
-    var a100 = ", 8.0, 535.104.05, NVIDIA A100-SXM4-80GB, 30, 60, 0, 1593, 0x20B210DE";
-    var rb = str_builder_new();
-    str_builder_add_cstr(rb, "2, 81920, 0, 81920");
-    str_builder_add_cstr(rb, a100);
-    str_builder_add_cstr(rb, "\n3, [GPU requires reset], [GPU requires reset], [GPU requires reset]");
-    str_builder_add_cstr(rb, a100);
-    str_builder_add_cstr(rb, ", 00000000:13:00.0\n4, 0, 0, 0");
-    str_builder_add_cstr(rb, a100);
-    str_builder_add_cstr(rb, "\n5, [Insufficient Permissions], 0, 0");
-    str_builder_add_cstr(rb, a100);
-    str_builder_add_cstr(rb, "\n");
-    var rows = str_builder_build(rb);
+    var rows = _nvsmi("query-a100-node-unreadable.csv");
     var nw = vec_new();
     var np = vec_new();
     parse_cuda_output(rows, np, nw);
@@ -524,7 +533,7 @@ fn test_cuda_host_ram() {
 # was 100). The Grace part is cut to system RAM where that is less.
 fn test_cuda_gh200_144g() {
     var p = vec_new();
-    parse_cuda_output(str_from("0, 146831, 0, 146831, 9.0, 560.35.03, NVIDIA GH200 144G HBM3e, 30, 100, 0, 3201, 0x234810DE"), p, vec_new()); #skip-lint
+    parse_cuda_output(_nvsmi("query-gh200-144g.csv"), p, vec_new());
     assert_eq(vec_len(p), 1, "gh200 144g parsed");
     if (vec_len(p) != 1) { return 0; }
     var g = vec_get(p, 0);
@@ -551,14 +560,14 @@ fn test_cuda_no_warnings_vec() {
 # A driver before R510 rejects compute_cap (2.5.5): detect_cuda asks again
 # without it, and the rows keep every other field in place.
 fn test_cuda_no_compute_cap() {
-    assert_eq(cuda_query_rejected(str_from("Field \"compute_cap\" is not a valid field to query.\n"), 2), 1, "invalid field"); #skip-lint
+    assert_eq(cuda_query_rejected(_nvsmi("error-invalid-field.txt"), 2), 1, "invalid field");
     assert_eq(cuda_query_rejected(0, 2), 1, "exit 2, nothing on stdout");
-    assert_eq(cuda_query_rejected(str_from("Field \"compute_cap\" is not a valid field to query.\n"), 1), 1, "the text alone"); #skip-lint
-    assert_eq(cuda_query_rejected(str_from("NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver."), 9), 0, "no driver: no retry"); #skip-lint
+    assert_eq(cuda_query_rejected(_nvsmi("error-invalid-field.txt"), 1), 1, "the text alone");
+    assert_eq(cuda_query_rejected(_nvsmi("error-no-driver.txt"), 9), 0, "no driver: no retry");
     assert_eq(cuda_query_rejected(0, 0), 0, "success");
     var p = vec_new();
     var w = vec_new();
-    var out = str_from("0, 11441, 0, 11441, 470.82.01, Tesla K80, 34, 58.31, 0, 2505, 0x102D10DE, 00000000:04:00.0\n");
+    var out = _nvsmi("query-k80-no-compute-cap.csv");
     assert_eq(cuda_take_output_cc(out, 0, 0, p, w), 1, "no-cc row parsed");
     assert_eq(vec_len(w), 0, "no-cc row: no warning");
     if (vec_len(p) != 1) { return 0; }
@@ -577,7 +586,7 @@ fn test_cuda_no_compute_cap() {
 # reads sysfs at, in sysfs's spelling.
 fn test_cuda_pci_bdf() {
     var profs = vec_new();
-    parse_cuda_output(str_from("0, 81559, 0, 81000, 9.0, 550.54, NVIDIA H100 80GB HBM3, 30, 70, 0, 2619, 0x233010DE, 00000000:3B:00.0\n1, 81559, 0, 81000, 9.0, 550.54, NVIDIA H100 80GB HBM3, 30, 70, 0, 2619, 0x233010DE, 00000000:C3:00.0\n"), profs, vec_new()); #skip-lint
+    parse_cuda_output(_nvsmi("query-h100-x2.csv"), profs, vec_new());
     assert_eq(vec_len(profs), 2, "two rows");
     if (vec_len(profs) != 2) { return 0; }
     assert(_cstr_is(profile_pci_bdf(vec_get(profs, 0)), "0000:3b:00.0") == 1, "gpu 0 keeps its own address");
@@ -612,16 +621,17 @@ fn test_cuda_validators() {
 fn test_rocm_parsers() {
     # pp_dpm_mclk: the clock after ':', not the DPM level before it.
     assert_eq(amd_dpm_max_mhz(str_from("2: 400Mhz \n3: 1600Mhz *")), 1600, "APU mclk, not level 3");
-    assert_eq(amd_dpm_max_mhz(str_from("0: 96Mhz\n1: 456Mhz\n2: 772Mhz\n3: 1249Mhz *\n")), 1249, "RDNA3 mclk");
+    var navi = _fixture("tests/fixtures/sysfs/from-docs/pp_dpm_mclk-navi31.txt");
+    assert_eq(amd_dpm_max_mhz(navi), 1249, "RDNA3 mclk");
     assert_eq(amd_dpm_max_mhz(str_from("garbage\n")), 0, "no colon");
     assert_eq(amd_dpm_max_mhz(0), 0, "no file");
-    # KFD properties.
-    var props = str_from("cpu_cores_count 0\nsimd_count 32\ngfx_target_version 90012\nvendor_id 4098\ndevice_id 5688\nlocation_id 1024\ndomain 0\n"); #skip-lint
+    # KFD properties, from the dev host's own node.
+    var props = _fixture("tests/fixtures/sysfs/renoir/kfd-node1-properties.txt");
     assert_eq(kfd_prop(props, "gfx_target_version"), 90012, "gfx target");
     assert_eq(kfd_prop(props, "domain"), 0, "domain 0");
     assert_eq(kfd_prop(props, "location_id"), 1024, "location");
     assert_eq(kfd_prop(props, "count"), 0 - 1, "not a key: a suffix of one");
-    assert_eq(kfd_prop(props, "unique_id"), 0 - 1, "missing key");
+    assert_eq(kfd_prop(props, "no_such_key"), 0 - 1, "missing key");
     assert_eq(kfd_prop(0, "domain"), 0 - 1, "no file");
     # The gfx target name.
     assert(_cstr_is(rocm_gfx_name(90012), "gfx90c") == 1, "gfx90c");
@@ -679,16 +689,6 @@ fn test_rocm_parsers() {
 # dev host's AMD APU under Mesa RADV, and cass's Intel UHD 600 under Intel's
 # Windows driver, CRLF line endings included. Paths are relative to the
 # repository root, where CI runs the tests.
-
-fn _vk_fixture(path) {
-    var cap = 262144;
-    var buf = alloc(cap);
-    var n = file_read_all(path, buf, cap - 1);
-    assert_gt(n, 0, path);
-    if (n <= 0) { return str_from(""); }
-    store8(buf + n, 0);
-    return str_new(buf, n);
-}
 
 # `lines` (a vec of cstrs) joined with newlines: hand-written vulkaninfo, one
 # output line per source line.
@@ -748,7 +748,7 @@ fn test_vulkan_device_type() {
 fn test_vulkan_summary_uhd600() {
     var profiles = vec_new();
     var ids = vec_new();
-    _parse_vulkaninfo_ids(_vk_fixture("tests/fixtures/vulkaninfo/uhd600-windows-summary.txt"), profiles, ids);
+    _parse_vulkaninfo_ids(_fixture("tests/fixtures/vulkaninfo/uhd600-windows-summary.txt"), profiles, ids);
     assert_eq(vec_len(profiles), 1, "uhd600: one device");
     if (vec_len(profiles) != 1) { return 0; }
     var p = vec_get(profiles, 0);
@@ -767,7 +767,7 @@ fn test_vulkan_summary_uhd600() {
 fn test_vulkan_summary_renoir() {
     var profiles = vec_new();
     var ids = vec_new();
-    _parse_vulkaninfo_ids(_vk_fixture("tests/fixtures/vulkaninfo/renoir-linux-summary.txt"), profiles, ids);
+    _parse_vulkaninfo_ids(_fixture("tests/fixtures/vulkaninfo/renoir-linux-summary.txt"), profiles, ids);
     assert_eq(vec_len(profiles), 1, "renoir: one device");
     if (vec_len(profiles) != 1) { return 0; }
     var p = vec_get(profiles, 0);
@@ -784,16 +784,8 @@ fn test_vulkan_summary_renoir() {
 # device in the same layout (hand-written: none of our hosts has lavapipe).
 fn test_vulkan_lavapipe_skipped() {
     var sb = str_builder_new();
-    str_builder_add(sb, _vk_fixture("tests/fixtures/vulkaninfo/uhd600-windows-summary.txt"));
-    var lvp = vec_new();
-    vec_push(lvp, "GPU1:");
-    vec_push(lvp, "\tapiVersion         = 1.3.289");
-    vec_push(lvp, "\tvendorID           = 0x10005");
-    vec_push(lvp, "\tdeviceID           = 0x0000");
-    vec_push(lvp, "\tdeviceType         = PHYSICAL_DEVICE_TYPE_CPU");
-    vec_push(lvp, "\tdeviceName         = llvmpipe (LLVM 19.1.1, 256 bits)");
-    vec_push(lvp, "\tdriverName         = llvmpipe");
-    str_builder_add(sb, _vk_join(lvp));
+    str_builder_add(sb, _fixture("tests/fixtures/vulkaninfo/uhd600-windows-summary.txt"));
+    str_builder_add(sb, _fixture("tests/fixtures/vulkaninfo/from-docs/lavapipe-gpu1-summary.txt"));
     var profiles = vec_new();
     var ids = vec_new();
     _parse_vulkaninfo_ids(str_builder_build(sb), profiles, ids);
@@ -832,15 +824,15 @@ fn test_vulkan_discrete_headerless() {
 # cass's RAM. The APU's device-local heap is RADV's 2/3 of carve-out plus GTT,
 # which is why AMD is sized from sysfs instead.
 fn test_vulkan_local_heap() {
-    var uhd = _vk_fixture("tests/fixtures/vulkaninfo/uhd600-windows-full.txt");
+    var uhd = _fixture("tests/fixtures/vulkaninfo/uhd600-windows-full.txt");
     assert_eq(vulkan_local_heap_bytes(uhd, 0x8086, 0x3185, "Intel(R) UHD Graphics 600"), 4202799104, "uhd600 heap");
     assert_eq(vulkan_local_heap_bytes(uhd, 0x8086, 0x3185, 0), 4202799104, "uhd600 heap, any name");
     assert_eq(vulkan_local_heap_bytes(uhd, 0x8086, 0x3186, 0), 0, "another device id");
     assert_eq(vulkan_local_heap_bytes(uhd, 0x8086, 0x3185, "Intel(R) UHD Graphics 620"), 0, "another name");
-    var renoir = _vk_fixture("tests/fixtures/vulkaninfo/renoir-linux-full.txt");
+    var renoir = _fixture("tests/fixtures/vulkaninfo/renoir-linux-full.txt");
     var apu = "AMD Radeon Graphics (RADV RENOIR)";
     assert_eq(vulkan_local_heap_bytes(renoir, 0x1002, 0x1638, apu), 25353355264, "renoir device-local heap");
-    var summary = _vk_fixture("tests/fixtures/vulkaninfo/uhd600-windows-summary.txt");
+    var summary = _fixture("tests/fixtures/vulkaninfo/uhd600-windows-summary.txt");
     assert_eq(vulkan_local_heap_bytes(summary, 0x8086, 0x3185, 0), 0, "the summary lists no heaps");
     return 0;
 }
@@ -848,23 +840,7 @@ fn test_vulkan_local_heap() {
 # 1.1-era vulkaninfo: "GPU0" without the colon, memoryHeapCount, VK_-prefixed
 # flags (hand-written in that layout).
 fn test_vulkan_old_layout() {
-    var ln = vec_new();
-    vec_push(ln, "GPU0");
-    vec_push(ln, "VkPhysicalDeviceProperties:");
-    vec_push(ln, "\tvendorID       = 0x8086");
-    vec_push(ln, "\tdeviceID       = 0x5917");
-    vec_push(ln, "\tdeviceType     = INTEGRATED_GPU");
-    vec_push(ln, "\tdeviceName     = Intel(R) UHD Graphics 620 (Kabylake GT2)");
-    vec_push(ln, "VkPhysicalDeviceMemoryProperties:");
-    vec_push(ln, "\tmemoryHeapCount       = 1");
-    vec_push(ln, "\tmemoryHeaps[0] :");
-    vec_push(ln, "\t\tsize          = 6182666240 (0x1708ea000) (5.76 GiB)");
-    vec_push(ln, "\t\tflags:");
-    vec_push(ln, "\t\t\tVK_MEMORY_HEAP_DEVICE_LOCAL_BIT");
-    vec_push(ln, "\tmemoryTypeCount       = 1");
-    vec_push(ln, "\tmemoryTypes[0] :");
-    vec_push(ln, "\t\theapIndex     = 0");
-    var out = _vk_join(ln);
+    var out = _fixture("tests/fixtures/vulkaninfo/from-docs/uhd620-1.1-layout.txt");
     var nm = "Intel(R) UHD Graphics 620 (Kabylake GT2)";
     assert_eq(vulkan_local_heap_bytes(out, 0x8086, 0x5917, nm), 6182666240, "old-layout heap");
     var profiles = vec_new();
@@ -880,8 +856,8 @@ fn test_vulkan_old_layout() {
 fn test_vulkan_full_output_parses() {
     var profiles = vec_new();
     var ids = vec_new();
-    _parse_vulkaninfo_ids(_vk_fixture("tests/fixtures/vulkaninfo/renoir-linux-full.txt"), profiles, ids);
-    _parse_vulkaninfo_ids(_vk_fixture("tests/fixtures/vulkaninfo/uhd600-windows-full.txt"), profiles, ids);
+    _parse_vulkaninfo_ids(_fixture("tests/fixtures/vulkaninfo/renoir-linux-full.txt"), profiles, ids);
+    _parse_vulkaninfo_ids(_fixture("tests/fixtures/vulkaninfo/uhd600-windows-full.txt"), profiles, ids);
     assert_eq(vec_len(profiles), 2, "one device per full output");
     if (vec_len(profiles) != 2) { return 0; }
     assert(streq(profile_device_name(vec_get(profiles, 0)), "AMD Radeon Graphics (RADV RENOIR)") == 1, "renoir name");
@@ -896,20 +872,9 @@ fn test_vulkan_full_output_parses() {
 # count: a later struct such as VkPhysicalDeviceLayeredApiPropertiesKHR repeats
 # some of them for the API it layers on (hand-written in that shape).
 fn test_vulkan_nested_fields() {
-    var ln = vec_new();
-    vec_push(ln, "GPU0:");
-    vec_push(ln, "\tvendorID   = 0x8086");
-    vec_push(ln, "\tdeviceID   = 0x3185");
-    vec_push(ln, "\tdeviceType = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU");
-    vec_push(ln, "\tdeviceName = Intel(R) UHD Graphics 600");
-    vec_push(ln, "VkPhysicalDeviceLayeredApiPropertiesKHR:");
-    vec_push(ln, "\tvendorID   = 0x1414");
-    vec_push(ln, "\tdeviceID   = 0x008c");
-    vec_push(ln, "\tdeviceType = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU");
-    vec_push(ln, "\tdeviceName = Microsoft Direct3D12");
     var profiles = vec_new();
     var ids = vec_new();
-    _parse_vulkaninfo_ids(_vk_join(ln), profiles, ids);
+    _parse_vulkaninfo_ids(_fixture("tests/fixtures/vulkaninfo/from-docs/uhd600-layered-api.txt"), profiles, ids);
     assert_eq(vec_len(profiles), 1, "nested: one device");
     if (vec_len(profiles) != 1) { return 0; }
     assert(streq(profile_device_name(vec_get(profiles, 0)), "Intel(R) UHD Graphics 600") == 1, "nested: first name");
@@ -922,26 +887,7 @@ fn test_vulkan_nested_fields() {
 # NVIDIA lists its BAR window as a second device-local heap inside the first:
 # the largest counts, not the sum, and never the host heap.
 fn test_vulkan_local_heap_largest() {
-    var ln = vec_new();
-    vec_push(ln, "GPU0:");
-    vec_push(ln, "\tvendorID = 0x10de");
-    vec_push(ln, "\tdeviceID = 0x2206");
-    vec_push(ln, "\tdeviceName = NVIDIA GeForce RTX 3080");
-    vec_push(ln, "memoryHeaps: count = 3");
-    vec_push(ln, "\tmemoryHeaps[0]:");
-    vec_push(ln, "\t\tsize   = 10737418240 (0x280000000) (10.00 GiB)");
-    vec_push(ln, "\t\tflags: count = 1");
-    vec_push(ln, "\t\t\tMEMORY_HEAP_DEVICE_LOCAL_BIT");
-    vec_push(ln, "\tmemoryHeaps[1]:");
-    vec_push(ln, "\t\tsize   = 16722354176 (0x3e4c00000) (15.57 GiB)");
-    vec_push(ln, "\t\tflags:");
-    vec_push(ln, "\t\t\tNone");
-    vec_push(ln, "\tmemoryHeaps[2]:");
-    vec_push(ln, "\t\tsize   = 257949696 (0x0f600000) (246.00 MiB)");
-    vec_push(ln, "\t\tflags: count = 1");
-    vec_push(ln, "\t\t\tMEMORY_HEAP_DEVICE_LOCAL_BIT");
-    vec_push(ln, "memoryTypes: count = 1");
-    var out = _vk_join(ln);
+    var out = _fixture("tests/fixtures/vulkaninfo/from-docs/rtx3080-heaps.txt");
     assert_eq(vulkan_local_heap_bytes(out, 0x10DE, 0x2206, 0), 10737418240, "largest device-local heap");
     return 0;
 }
@@ -951,8 +897,8 @@ fn test_vulkan_local_heap_largest() {
 fn test_vulkan_size_shared() {
     var profiles = vec_new();
     var ids = vec_new();
-    _parse_vulkaninfo_ids(_vk_fixture("tests/fixtures/vulkaninfo/uhd600-windows-summary.txt"), profiles, ids);
-    vulkan_size_shared(profiles, 0, ids, _vk_fixture("tests/fixtures/vulkaninfo/uhd600-windows-full.txt"));
+    _parse_vulkaninfo_ids(_fixture("tests/fixtures/vulkaninfo/uhd600-windows-summary.txt"), profiles, ids);
+    vulkan_size_shared(profiles, 0, ids, _fixture("tests/fixtures/vulkaninfo/uhd600-windows-full.txt"));
     assert_eq(vec_len(profiles), 1, "sized: one device");
     if (vec_len(profiles) != 1) { return 0; }
     var p = vec_get(profiles, 0);
@@ -961,23 +907,11 @@ fn test_vulkan_size_shared() {
     # An AMD APU is not sized from heaps (sysfs gives its carve-out).
     var ap = vec_new();
     var aids = vec_new();
-    _parse_vulkaninfo_ids(_vk_fixture("tests/fixtures/vulkaninfo/renoir-linux-summary.txt"), ap, aids);
-    vulkan_size_shared(ap, 0, aids, _vk_fixture("tests/fixtures/vulkaninfo/renoir-linux-full.txt"));
+    _parse_vulkaninfo_ids(_fixture("tests/fixtures/vulkaninfo/renoir-linux-summary.txt"), ap, aids);
+    vulkan_size_shared(ap, 0, aids, _fixture("tests/fixtures/vulkaninfo/renoir-linux-full.txt"));
     assert_eq(profile_memory_bytes(vec_get(ap, 0)), 4 * BYTES_PER_GIB, "apu: not heap-sized");
     # A heap above the 4 GiB estimate: all of it shared, not just the estimate.
-    var ln = vec_new();
-    vec_push(ln, "GPU0:");
-    vec_push(ln, "\tvendorID = 0x8086");
-    vec_push(ln, "\tdeviceID = 0x46a6");
-    vec_push(ln, "\tdeviceType = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU");
-    vec_push(ln, "\tdeviceName = Intel(R) Graphics (ADL GT2)");
-    vec_push(ln, "memoryHeaps: count = 1");
-    vec_push(ln, "\tmemoryHeaps[0]:");
-    vec_push(ln, "\t\tsize   = 25769803776 (0x600000000) (24.00 GiB)");
-    vec_push(ln, "\t\tflags: count = 1");
-    vec_push(ln, "\t\t\tMEMORY_HEAP_DEVICE_LOCAL_BIT");
-    vec_push(ln, "memoryTypes: count = 1");
-    var big = _vk_join(ln);
+    var big = _fixture("tests/fixtures/vulkaninfo/from-docs/adl-gt2-24gib-heap.txt");
     var bp = vec_new();
     var bids = vec_new();
     _parse_vulkaninfo_ids(big, bp, bids);
@@ -992,23 +926,7 @@ fn test_vulkan_size_shared() {
 # (2.5.5; it kept the 4 GiB estimate). Hand-written in vulkaninfo 1.3's
 # layout: none of our hosts has an Arc.
 fn test_vulkan_size_discrete() {
-    var ln = vec_new();
-    vec_push(ln, "GPU0:");
-    vec_push(ln, "\tvendorID = 0x8086");
-    vec_push(ln, "\tdeviceID = 0x56a0");
-    vec_push(ln, "\tdeviceType = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU");
-    vec_push(ln, "\tdeviceName = Intel(R) Arc(tm) A770 Graphics (DG2)");
-    vec_push(ln, "memoryHeaps: count = 2");
-    vec_push(ln, "\tmemoryHeaps[0]:");
-    vec_push(ln, "\t\tsize   = 16225243136 (0x3c71c0000) (15.11 GiB)");
-    vec_push(ln, "\t\tflags: count = 1");
-    vec_push(ln, "\t\t\tMEMORY_HEAP_DEVICE_LOCAL_BIT");
-    vec_push(ln, "\tmemoryHeaps[1]:");
-    vec_push(ln, "\t\tsize   = 50331648000 (0xbb8000000) (46.88 GiB)");
-    vec_push(ln, "\t\tflags:");
-    vec_push(ln, "\t\t\tNone");
-    vec_push(ln, "memoryTypes: count = 1");
-    var out = _vk_join(ln);
+    var out = _fixture("tests/fixtures/vulkaninfo/from-docs/arc-a770.txt");
     var p = vec_new();
     var ids = vec_new();
     _parse_vulkaninfo_ids(out, p, ids);
@@ -1031,7 +949,7 @@ fn test_vulkan_size_discrete() {
 # (n <= 8), each a discrete GPU with its own deviceID, 0x3185 + k, and a heap
 # 64 KiB per k above the UHD 600's: a many-GPU host's full output.
 fn _vk_full_n(n) {
-    var lines = str_split(_vk_fixture("tests/fixtures/vulkaninfo/uhd600-windows-full.txt"), 10);
+    var lines = str_split(_fixture("tests/fixtures/vulkaninfo/uhd600-windows-full.txt"), 10);
     var nl = vec_len(lines);
     var hdr = 0;
     while (hdr < nl) {
@@ -1161,7 +1079,7 @@ fn test_vulkan_take_summary() {
     assert_eq(vec_len(p), 0, "failed, no device: nothing pushed");
     assert_eq(vulkan_take_summary(hdr, 0, p), 1, "succeeded, no device: an answer");
     var r = vec_new();
-    assert_eq(vulkan_take_summary(_vk_fixture("tests/fixtures/vulkaninfo/renoir-linux-summary.txt"), 1, r), 1, "failed after naming a device: kept"); #skip-lint
+    assert_eq(vulkan_take_summary(_fixture("tests/fixtures/vulkaninfo/renoir-linux-summary.txt"), 1, r), 1, "failed after naming a device: kept"); #skip-lint
     assert_eq(vec_len(r), 1, "failed after naming a device: one profile");
     assert_eq(vulkan_take_summary(0, 0, p), 0, "no output: scan");
     assert_eq(vulkan_take_summary(str_from("short"), 0, p), 0, "too short: scan");

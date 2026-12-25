@@ -56,7 +56,7 @@ within 14 days of confirmation.
 - **File writes**: none. Through 2.5.0 the opt-in disk cache
   (`disk_cached_get`) wrote `~/.cache/ai-hwaccel/registry.json`, or
   `/tmp/ai-hwaccel-cache.json` when `HOME` was unset, following symlinks.
-  Since 2.5.1 it caches in memory only, and it is deprecated.
+  It cached in memory only from 2.5.1 and was removed in 2.6.0.
 - **Deserialization**: `profile_from_json_str` parses with bayan-json, reads
   the keys it knows and ignores the rest. If you deserialize untrusted input,
   apply your own size limits and validation.

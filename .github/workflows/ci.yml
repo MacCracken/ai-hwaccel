@@ -198,10 +198,7 @@ jobs:
           check_offset_bound src/system_io.cyr    e  env           8
           check_offset_bound src/model_format.cyr m  meta          5
           check_offset_bound src/model.cyr        m  model         4
-          # cache.cyr: param `c` shared between `cached` (4 fields, max
-          # +24) and `disk_cached` (5 fields, max +32) — register the
-          # looser bound so both pass.
-          check_offset_bound src/cache.cyr        c  disk_cached   5
+          check_offset_bound src/cache.cyr        c  cached        4
           if [ $FAILED -ne 0 ]; then exit 1; fi
           echo "Raw-offset guard: clean (all sites use derived accessors or registered raw-offset params)."
 

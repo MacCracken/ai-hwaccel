@@ -150,10 +150,14 @@ fn dev_dir_scan(dir, prefix, ids) {
     var count = 0;
     var n = dir_list_into(dp, &scratch, 4096, &names, 16384, &offs, 2048);
     if (n >= 0) {
+        # Most names differ in their first byte, so that is tested before the
+        # calls (2.6.0).
+        var first = load8(prefix);
         var i = 0;
         while (i < n) {
             var nm = &names + load64(&offs + i * 8);
             i = i + 1;
+            if (first != 0 && load8(nm) != first) { continue; }
             count = count + _dev_scan_entry(nm, strlen(nm), prefix, plen, ids);
             if (ids == 0 && count > 0) { return 1; }
         }
@@ -189,10 +193,96 @@ fn scan_dev_devices(prefix) {
 # end in a bare number, such as Qualcomm's /dev/qaic_aic100_0; a family whose
 # nodes are /dev/<prefix><N> uses scan_dev_devices.
 fn has_dev_device(prefix) {
+    return has_dev_device_at("/dev", prefix);
+}
+
+# has_dev_device in directory `dev` (a cstr).
+fn has_dev_device_at(dev, prefix) {
     #ifdef CYRIUS_TARGET_WIN
     return 0;
     #endif
-    return dev_dir_scan("/dev", prefix, 0);
+    return dev_dir_scan(dev, prefix, 0);
+}
+
+# --- The PCI device list ---
+
+# The value of ASCII hex digit `c`, or -1.
+fn _hex_digit(c) {
+    if (c >= 48 && c <= 57) { return c - 48; }
+    if (c >= 97 && c <= 102) { return c - 87; }
+    if (c >= 65 && c <= 70) { return c - 55; }
+    return 0 - 1;
+}
+
+# Every device `vendor`:`device` in the kernel's PCI list at `path` (a cstr:
+# "/proc/bus/pci/devices", or a test's file). Pushes onto vec `bound`, in list
+# order, 1 for a device with a driver bound and 0 for one without, and returns
+# how many it pushed; 0 when the file cannot be read (no PCI bus, another OS).
+# One read finds a device whose driver we do not know, where a walk of
+# /sys/bus/pci/devices opens a file per device.
+#
+# One line per device, fields separated by tabs: bus and devfn, vendor and
+# device as eight hex digits, the IRQ, fourteen resource fields, the driver's
+# name (empty without one). The file is read in pieces, as it has no size and
+# a server with virtual functions lists thousands.
+fn pci_list_find(path, vendor, device, bound) {
+    #ifdef CYRIUS_TARGET_WIN
+    return 0;
+    #endif
+    var fd = file_open(path, 0, 0);
+    if (fd < 0) { return 0; }
+    var want = (vendor << 16) | device;
+    var buf[4096];
+    var found = 0;
+    var tabs = 0;
+    var id = 0;
+    var digits = 0;
+    var prev = 0;
+    var n = file_read(fd, &buf, 4096);
+    while (n > 0) {
+        var i = 0;
+        while (i < n) {
+            if (tabs > 1) {
+                # Past the ID only the line's end matters, and the byte
+                # before it: a tab there is an empty driver field.
+                var e = memchr(&buf + i, 10, n - i);
+                if (e < 0) {
+                    prev = load8(&buf + n - 1);
+                    break;
+                }
+                i = i + e;
+                if (i > 0) { prev = load8(&buf + i - 1); }
+                if (digits == 8 && id == want) {
+                    var has = 1;
+                    if (prev == 9) { has = 0; }
+                    vec_push(bound, has);
+                    found = found + 1;
+                }
+                tabs = 0;
+                id = 0;
+                digits = 0;
+                i = i + 1;
+                continue;
+            }
+            var c = load8(&buf + i);
+            i = i + 1;
+            if (c == 9) {
+                tabs = tabs + 1;
+            } elif (c == 10) {
+                tabs = 0;
+                id = 0;
+                digits = 0;
+            } elif (tabs == 1) {
+                var d = _hex_digit(c);
+                if (d < 0) { digits = 9; }
+                id = (id << 4) | (d & 15);
+                digits = digits + 1;
+            }
+        }
+        n = file_read(fd, &buf, 4096);
+    }
+    file_close(fd);
+    return found;
 }
 
 # Parse `wmic computersystem get TotalPhysicalMemory` output (a
@@ -356,10 +446,10 @@ fn cgroup_mem_limit_bytes(root) {
 # Get total system memory (in bytes). Windows: GlobalMemoryStatusEx, with a
 # `wmic computersystem` spawn only if that fails AND `allow_exec` is 1 (wmic
 # is absent on Windows 11 24H2+), through run_tool_status (2.5.5; by the
-# absolute path which() finds since 2.5.3). macOS: sysctl hw.memsize. Else:
-# /proc/meminfo's MemTotal, or the cgroup memory limit when that is lower
-# (2.5.5): inside a container MemTotal is the host's RAM, so a pod limited to
-# 32 GiB on a 1 TiB node reported 1 TiB. `allow_exec` matters only on
+# absolute path which() finds since 2.5.3). macOS: sysctl hw.memsize. AGNOS:
+# sysinfo (2.6.0). Else: /proc/meminfo's MemTotal, or the cgroup memory limit
+# when that is lower (2.5.5): inside a container MemTotal is the host's RAM, so
+# a pod limited to 32 GiB on a 1 TiB node reported 1 TiB. `allow_exec` matters only on
 # Windows. Returns 0 on failure (caller substitutes a default).
 fn detect_system_memory_opts(allow_exec) {
     #ifdef CYRIUS_TARGET_WIN
@@ -379,6 +469,18 @@ fn detect_system_memory_opts(allow_exec) {
     #endif
     #ifdef CYRIUS_TARGET_MACOS
     return mac_total_phys_bytes();
+    #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    # sysinfo (#35): five u64s, total RAM in bytes the second. A direct
+    # syscall, as lib/sys.cyr is no dependency of this library. Through 2.5.7
+    # this fell through to /proc/meminfo, which AGNOS does not have, so every
+    # AGNOS host had the caller's default.
+    var si[40];
+    memset(&si, 0, 40);
+    if (syscall(SYS_SYSINFO, &si, 40) != 0) { return 0; }
+    var agnos_ram = load64(&si + 8);
+    if (agnos_ram < 0) { return 0; }
+    return agnos_ram;
     #endif
     # MemTotal is the file's first line, so a cut-short read still holds it.
     # On the stack: only the number leaves.

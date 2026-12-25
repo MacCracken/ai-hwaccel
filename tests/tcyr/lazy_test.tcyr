@@ -195,9 +195,8 @@ fn test_family_masks() {
     assert_eq(npu & tpu, 0, "npu/tpu disjoint");
     assert_eq(npu & asic, 0, "npu/asic disjoint");
     assert_eq(tpu & asic, 0, "tpu/asic disjoint");
-    # AGNOS_GPU is a reserved backend id with no detector yet.
-    var all = builder_without(builder_all(), BACKEND_AGNOS_GPU);
-    assert_eq(gpu | npu | tpu | asic, all, "every detector reachable lazily");
+    assert_eq(builder_is_enabled(gpu, BACKEND_AGNOS_GPU), 1, "gpu mask: agnos");
+    assert_eq(gpu | npu | tpu | asic, builder_all(), "every detector reachable lazily");
     return 0;
 }
 

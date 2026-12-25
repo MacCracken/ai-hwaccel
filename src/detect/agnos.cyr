@@ -1,0 +1,98 @@
+# agnos.cyr — the GPU the AGNOS kernel drives.
+#
+# AGNOS has no sysfs and no vendor tools. Its kernel owns the GPU and
+# describes it through one syscall, gpu_caps (#89), as a record of
+# little-endian u32s that the caller sizes: 32 bytes of blit geometry, 64
+# with the phase profile, 96 with the GPU's identity (AGNOS 1.56.36 and
+# later). An older kernel accepts the 96-byte request, answers 0 and leaves
+# the identity bytes alone, so they are zeroed first and zero means "not
+# told". The kernel drives one GPU.
+#
+# The call has one side effect: it reserves and clears the kernel's two blit
+# buffers when nothing has blitted yet, as the first blit would. It does not
+# change what is on screen.
+#
+# The parser is pure and builds everywhere, so it is tested on Linux; only
+# detect_agnos_gpu makes the syscall, and only AGNOS builds have it.
+
+enum AgnosGpuCaps {
+    AGC_SIZE = 96;
+    AGC_FLAGS = 0;
+    AGC_VENDOR = 64;
+    AGC_DEVICE = 68;
+    AGC_VRAM_MB = 72;
+    AGC_TAG = 80;
+    AGC_TAG_LEN = 16;
+    # AGC_FLAGS bit 0: the kernel found a GPU and mapped its registers.
+    AGC_PRESENT = 1;
+}
+
+# The length of the tag at `tag` (NUL-padded, AGC_TAG_LEN bytes, not always
+# terminated) up to its first `stop` byte, NUL or unprintable byte.
+fn _agnos_tag_len(tag, stop) {
+    var n = 0;
+    while (n < AGC_TAG_LEN) {
+        var c = load8(tag + n);
+        if (c < 33 || c > 126 || c == stop) { return n; }
+        n = n + 1;
+    }
+    return n;
+}
+
+# "AMD Radeon (gfx90c/DCN2.1)" for AMD's vendor ID, "AGNOS GPU (<tag>)" for
+# any other, and the name without parentheses when there is no tag. A fresh
+# cstr.
+fn _agnos_gpu_name(vendor, tag) {
+    var sb = str_builder_new();
+    if (vendor == 0x1002) {
+        str_builder_add_cstr(sb, "AMD Radeon");
+    } else {
+        str_builder_add_cstr(sb, "AGNOS GPU");
+    }
+    var n = _agnos_tag_len(tag, 0);
+    if (n > 0) {
+        str_builder_add_cstr(sb, " (");
+        str_builder_add(sb, str_new(tag, n));
+        str_builder_add_cstr(sb, ")");
+    }
+    return str_data(str_builder_build(sb));
+}
+
+# Push the GPU that gpu_caps record `rec` (AGC_SIZE bytes) describes and
+# return 1, or 0 when it describes none. The memory is the VRAM the kernel
+# reports: on an APU, the part of RAM the firmware set aside for the GPU,
+# which the kernel does not count as system RAM, so it is not marked shared.
+# compute_cap is the tag up to its '/', "gfx90c", the name ROCm gives the
+# same GPU. A GPU whose VRAM the kernel does not report is listed as
+# unavailable, with a warning, as a CUDA device of unreadable size is.
+fn agnos_gpu_from_caps(rec, profiles, warnings) {
+    if ((load32(rec + AGC_FLAGS) & AGC_PRESENT) == 0) { return 0; }
+    var vendor = load32(rec + AGC_VENDOR) & 0xFFFF;
+    var device = load32(rec + AGC_DEVICE) & 0xFFFF;
+    var vram_mb = load32(rec + AGC_VRAM_MB) & 0xFFFFFFFF;
+    var tag = rec + AGC_TAG;
+
+    var p = profile_new(ACCEL_AGNOS_GPU, 0, vram_mb * 1024 * 1024);
+    profile_set_device_name(p, _agnos_gpu_name(vendor, tag));
+    if (vendor > 0) { profile_set_pci_id(p, pci_id_make(vendor, device)); }
+    var gfx = _agnos_tag_len(tag, 47);
+    if (gfx > 0) { profile_set_compute_cap(p, str_cstr(str_new(tag, gfx))); }
+    if (vram_mb == 0) {
+        profile_set_available(p, 0);
+        if (warnings != 0) {
+            vec_push(warnings, warning_parse("agnos-gpu", "the kernel does not report the GPU's memory"));
+        }
+    }
+    vec_push(profiles, p);
+    return 1;
+}
+
+#ifdef CYRIUS_TARGET_AGNOS
+fn detect_agnos_gpu(profiles, warnings) {
+    var rec[96];
+    memset(&rec, 0, AGC_SIZE);
+    if (sys_gpu_caps(&rec, AGC_SIZE) != 0) { return 0; }
+    agnos_gpu_from_caps(&rec, profiles, warnings);
+    return 0;
+}
+#endif

@@ -767,6 +767,13 @@ fn registry_run_detectors(profs, warns, builder_mask, allow_exec) {
         detect_windows_opts(profs, warns, allow_exec);
     }
     #endif
+    #ifdef CYRIUS_TARGET_AGNOS
+    # One syscall, so it runs with allow_exec 0 too (2.6.0). Gated like
+    # detect_windows_opts: the symbol exists only on AGNOS builds.
+    if (builder_is_enabled(builder_mask, BACKEND_AGNOS_GPU) == 1) {
+        detect_agnos_gpu(profs, warns);
+    }
+    #endif
     return 0;
 }
 

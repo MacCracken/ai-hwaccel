@@ -50,9 +50,10 @@ tests. CI runs lint with `--strict`, so a lint warning fails it.
 Contributions are welcome in several areas:
 
 - **Captures from real hardware** -- the output of a vendor tool (`nvidia-smi`,
-  `neuron-ls --json`, `hl-smi`, ...) or a sysfs tree from a machine we have no
-  access to, added under `tests/fixtures/`. The roadmap's 2.6.x section lists
-  the ones we need most.
+  `neuron-ls --json-output`, `hl-smi`, ...) or a sysfs tree from a machine we
+  have no access to. [`tests/fixtures/README.md`](tests/fixtures/README.md) has
+  the commands and where each file goes; the roadmap's 2.6.x section lists the
+  ones we need most.
 - **New accelerator backends** -- see *Adding a new accelerator* below.
 - **Improved detection accuracy** -- better sysfs paths, parser robustness,
   version identification.
@@ -134,8 +135,9 @@ bindings/python/        the Python package
 5. **Duplicates**: if Vulkan or DXGI can see the same device, set the
    profile's `pci_id` (`pci_id_make(vendor, device)`) and give the new type a
    rank in `_dedup_twin` (`src/registry.cyr`), so the device is listed once.
-6. **Tests**: parser tests against captured output (in `tests/fixtures/`, or
-   inline) in the matching unit (`gpu_parser_test`, `backend_test`),
+6. **Tests**: parser tests against captured output (in
+   `tests/fixtures/<tool>/`) in the matching unit (`gpu_parser_test`,
+   `backend_test`, `accel_test`),
    `foundation_test` for the new names and backend count, and a fuzz harness
    in `fuzz/` for a new text parser.
 7. **Docs**: add the name to `docs/schema.json` (the `accelerator` enum, and

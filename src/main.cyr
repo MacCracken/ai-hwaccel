@@ -39,6 +39,7 @@ include "src/detect/interconnect.cyr"
 include "src/detect/disk.cyr"
 include "src/detect/environment.cyr"
 include "src/detect/windows.cyr"
+include "src/detect/agnos.cyr"
 include "src/registry.cyr"
 include "src/plan.cyr"
 include "src/training.cyr"
@@ -117,9 +118,15 @@ fn _println_cstr(s) {
 
 # --- Table output ---
 
-# "<n> GiB" for `bytes`, as a cstr.
+# "<n> GiB" for `bytes`, or "<n> MiB" below 1 GiB, as a cstr: a Groq card's
+# 230 MiB and a small carve-out read "0 GiB" through 2.5.7.
 fn _gib_cstr(bytes) {
     var sb = str_builder_new();
+    if (bytes > 0 && bytes < BYTES_PER_GIB) {
+        str_builder_add_int(sb, bytes / (1024 * 1024));
+        str_builder_add_cstr(sb, " MiB");
+        return str_data(str_builder_build(sb));
+    }
     str_builder_add_int(sb, bytes / BYTES_PER_GIB);
     str_builder_add_cstr(sb, " GiB");
     return str_data(str_builder_build(sb));

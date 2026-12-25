@@ -86,8 +86,8 @@ thread. The CLI takes `--threaded` to detect this way (2.5.4).
 
 ## Binary size
 
-`CYRIUS_DCE=1` removes unreachable code: the x86_64 CLI is about 203 KB with
-it and 503 KB without (2.5.7; 289 KB and 608 KB in 2.5.5). Every backend is
+`CYRIUS_DCE=1` removes unreachable code: the x86_64 CLI is about 207 KB with
+it and 507 KB without (2.6.0; 289 KB and 608 KB in 2.5.5). Every backend is
 always compiled in: the per-backend `-D` flags described in ADR-004 were never
 implemented.
 

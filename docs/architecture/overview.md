@@ -36,6 +36,7 @@ src/
     apple.cyr            Metal GPU + Neural Engine via sysctl (system_profiler fallback), Asahi device tree
     vulkan.cyr           Vulkan via vulkaninfo, or a sysfs scan of the DRM cards
     windows.cyr          Windows GPUs via DXGI adapter enumeration, PCI IDs (wmic fallback)
+    agnos.cyr            The AGNOS kernel's GPU via the gpu_caps syscall (2.6.0)
     tpu.cyr              Google TPU via sysfs (/sys/class/accel)
     gaudi.cyr            Intel Gaudi via hl-smi CSV
     neuron.cyr           AWS Neuron via neuron-ls JSON, or /dev/neuron*
@@ -86,8 +87,7 @@ tools one at a time, 2.5.5) and the sysfs ones on the calling thread; `lazy_by_f
 backends on its first query (`registry_run_detectors`, tools allowed) and the
 profile passes on what they found, deduplicating as families accumulate, and
 `lazy_into_registry()` runs the system passes once (2.5.2);
-`cached_get()` reuses a registry until its TTL runs out (the deprecated
-`disk_cached_get()` does the same; it no longer writes a file).
+`cached_get()` reuses a registry until its TTL runs out.
 
 Totals (`reg_total_memory`, `reg_total_accel_memory`) count system RAM once:
 a profile's `shared_memory_bytes` is folded into one pool, the largest shared

@@ -1,0 +1,9 @@
+Hardware:
+
+    Hardware Overview:
+
+      Model Name: MacBook Pro
+      Chip: Apple M4 Pro
+      Total Number of Cores: 14 (10 performance and 4 efficiency)
+      Memory: 36 GB
+

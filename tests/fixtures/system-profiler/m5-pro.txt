@@ -1,0 +1,17 @@
+Hardware:
+
+    Hardware Overview:
+
+      Model Name: MacBook Pro
+      Model Identifier: Mac17,8
+      Model Number: MGEC4LL/A
+      Chip: Apple M5 Pro
+      Total Number of Cores: 18 (6 Super and 12 Performance)
+      Memory: 48 GB
+      System Firmware Version: 20457.41.3
+      OS Loader Version: 20457.41.3
+      Serial Number (system): (removed)
+      Hardware UUID: (removed)
+      Provisioning UDID: (removed)
+      Activation Lock Status: (removed)
+

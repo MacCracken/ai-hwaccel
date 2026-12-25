@@ -150,30 +150,6 @@ fn data_dir_set(dir) {
     return 0;
 }
 
-# Scan argv for `--data-dir <path>`, returning the path cstr or 0.
-#
-# Self-contained (argv/argc/streq, no dependency on main.cyr's parser) so
-# it works on PE: argv is populated from GetCommandLineW/CommandLineToArgvW
-# (cyrius PE reroutes 0xF006/0xF010). Nothing calls it since 2.5.5: in a
-# library build the argv it reads belongs to the host program. Removed in
-# 2.6.0.
-#deprecated("reads the host program's argv in a library build; the CLI hands --data-dir to data_dir_set")
-fn cmd_data_dir_arg() {
-    var n = argc();
-    var i = 1;
-    while (i < n) {
-        var a = argv(i);
-        if (a != 0) {
-            if (streq(a, "--data-dir") == 1) {
-                if (i + 1 < n) { return argv(i + 1); }
-                return 0;
-            }
-        }
-        i = i + 1;
-    }
-    return 0;
-}
-
 # Resolve a data-file path. The binary reads data/cloud_pricing.json
 # (--cost) and data/models.json at runtime; invoked from outside the project
 # root (e.g. a pip-installed wheel) those are not cwd-relative. --version is

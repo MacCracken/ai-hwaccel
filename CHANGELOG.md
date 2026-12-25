@@ -7,6 +7,140 @@ This project uses [semantic versioning](https://semver.org/) as of v0.19.3.
 
 ## [Unreleased]
 
+## [2.6.0] — 2026-12-24 — detectors that look where the drivers are
+
+The part of the 2.6.x roadmap that needs no hardware. Four detectors were
+looking in the wrong place or not at all, every parser now reads a fixture
+file, and the functions deprecated in 2.5.x are gone.
+
+### Fixed
+
+- **The Samsung NPU and MediaTek APU were looked for under the wrong names.**
+  The detectors wanted `samsung_npu` and `mtk_apu` / `mtk_mdla*`, names that no
+  driver source we found creates. They now look where the kernel sources put
+  them:
+  - **Samsung:** `vertex10`, in `/dev` and the `vision4linux` class (Exynos
+    9820 and Galaxy S20 kernels). Only that number: the class also names other
+    vision processors `vertex<N>`.
+  - **MediaTek:** `/dev/apusys`, or `/dev/mdlactl` on the chips before APUSYS
+    (Xiaomi's kernel sources, MediaTek's Android sepolicy).
+  - The old names are still checked, as exact names (`samsung_npu0`,
+    `mtk_mdla0`).
+- **Groq cards are found and counted on the PCI bus**, by the ID 1de0:0000 that
+  Groq's own `groqflow` counts them by. There is one profile per card, with its
+  `pci_id`, and a card without a driver is listed as unavailable. Through 2.5.7
+  one profile stood for any number of cards, and only if `/dev` had a `groq*`
+  node; that is still the fallback.
+- **Every AGNOS host reported 16 GiB of RAM.** Detection read `/proc/meminfo`,
+  which AGNOS does not have, and fell back to its default. It now asks the
+  kernel (`sysinfo`).
+- `--table` printed `0 GiB` for a device with less than 1 GiB, such as a Groq
+  card. It prints MiB there.
+- **The macOS wheel is built again.** GitHub retired its macOS 14 runners on
+  2026-11-02 and cancels a job that asks for one, so the Wheels runs of 2.5.6
+  and 2.5.7 were cancelled and have no macOS wheel. Both macOS jobs now run on
+  `macos-15`. The Linux and Windows wheels of those releases are fine.
+
+### Added
+
+- **An AGNOS GPU detector.** The backend had a name and a rank but nothing that
+  detected it. On AGNOS the kernel now tells us its GPU's name, memory, PCI ID
+  and gfx target. A GPU whose memory the kernel does not report is listed as
+  unavailable, with a warning. Every way of detecting finds it.
+
+None of these four detectors has met its hardware. The Samsung, MediaTek and
+Groq ones come from vendor source and are tested on made-up device trees, the
+AGNOS one on made-up kernel records. What needs confirming is in the roadmap.
+
+### Removed
+
+- `disk_cached_new`, `disk_cached_get` and `disk_cached_invalidate`, deprecated
+  in 2.5.1. Use `cached_registry_new`, `cached_get` and `cached_invalidate`,
+  which do the same.
+- `cmd_data_dir_arg`, deprecated in 2.5.5. Pass the directory to
+  `data_dir_set`.
+
+No consumer calls any of them.
+
+### Consumers
+
+- **The bundle no longer needs `lib/args.cyr`**, which only `cmd_data_dir_arg`
+  used.
+- A program that includes only the bundle builds for x86_64, aarch64, Windows
+  and AGNOS on cyrius 6.7.18 and 6.7.24, and the x86_64 one runs. No consumer
+  defines any of the bundle's new names.
+- **hoosh:** its two test units (6,020 and 74 assertions) pass against this
+  bundle, in a copy.
+
+### Tests
+
+- **Fixtures for every parser.** Whole tool outputs moved from inline strings
+  to `tests/fixtures/<tool>/`. A file there is a real capture; one in
+  `<tool>/from-docs/` was written by hand from documentation.
+  [`tests/fixtures/README.md`](tests/fixtures/README.md) has the command for
+  each tool and says how to send a capture.
+- **Two real `system_profiler` captures**, from an M5 Pro and an Intel Mac,
+  replace made-up ones.
+- **Every detector now runs in a test**, against made-up device trees and PCI
+  lists.
+- 2734 → 2882 assertions, still in 19 units. 39 mutants of the new code all
+  fail a test.
+- **Memory limits in a container, seen for real:** under
+  `docker run --memory 512m` (cgroup v2) the CPU profile reports 536,870,912
+  bytes, and the host's RAM without the limit.
+- **On the AGNOS 1.58.2 kernel** in QEMU with 512 MiB, 2.5.7 reports
+  17,179,869,184 bytes and 2.6.0 reports 512,372,736. QEMU has no GPU to detect.
+- **On real hosts**, 2.5.7 and 2.6.0 print the same on Linux x86_64, Linux
+  aarch64 (under qemu), Windows 11 and an Apple Silicon Mac, apart from the
+  version, live sensor values and timestamps.
+
+### Performance
+
+**A full no-exec detection is about 0.13 ms slower (7%), and a lazy NPU query
+takes half the time.** The rest of the suite is level.
+
+2.5.7 against 2.6.0 on the same toolchain, in shuffled, interleaved runs over 3
+code layouts per version and 4 pinned CPUs: 96 runs per version for a suite
+row, 168 for the three marked *, 312 for `detect_no_exec`, which is not in the
+suite. The host was busy (load about 50 on 16 cores), so trust the ratios and
+not the times. Medians:
+
+| row | 2.5.7 | 2.6.0 | change | p |
+|---|---:|---:|---:|---:|
+| `detect_no_exec` | 1809.85 µs | 1941.49 µs | +7.3% | <0.0001 |
+| `lazy_npu_query` | 151.28 µs | 76.24 µs | −49.6% | <0.0001 |
+| `lazy_tpu_query` | 10.11 µs | 10.09 µs | −0.2% | 0.75 |
+| `parse_cuda_8gpu` | 21.89 µs | 21.98 µs | +0.4% | 0.66 |
+| `parse_vulkan_2gpu` | 3.54 µs | 3.49 µs | −1.5% | 0.099 |
+| `parse_neuron_2dev` | 2.74 µs | 2.79 µs | +1.8% | 0.16 |
+| `detect_safetensors` | 672.5 ns | 692.0 ns | +2.9% | 0.086 |
+| `detect_gguf` | 109.0 ns | 106.5 ns | −2.3% | 0.95 |
+| `parse_vulkan_summary_renoir` | 23.79 µs | 23.95 µs | +0.7% | 0.97 |
+| `vulkan_heaps_uhd600` | 704.37 µs | 729.50 µs | +3.6% | 0.43 |
+| `best_available_13dev` * | 347.0 ns | 352.5 ns | +1.6% | 0.53 |
+| `total_memory_13dev` * | 143.0 ns | 142.5 ns | −0.3% | 0.74 |
+| `json_summary_13dev` * | 3.79 µs | 3.78 µs | −0.2% | 0.63 |
+| `has_accelerator_13dev` | 26.0 ns | 26.0 ns | 0.0% | 0.41 |
+| `plan_70B_bf16_4gpu` | 2.21 µs | 2.17 µs | −1.8% | 0.62 |
+| `count_family_gpu_13dev` | 418.0 ns | 406.0 ns | −2.9% | 0.56 |
+| `json_serialize_13dev` | 24.33 µs | 24.44 µs | +0.5% | 0.62 |
+| `json_system_io` | 5.31 µs | 5.16 µs | −2.8% | 0.9 |
+| `json_plan` | 16.78 µs | 16.84 µs | +0.4% | 0.4 |
+| `json_training` | 2.33 µs | 2.39 µs | +2.2% | 0.14 |
+| `dedup_17dev` | 1.46 µs | 1.46 µs | 0.0% | 0.91 |
+| `profile_from_json_cuda` | 11.39 µs | 11.36 µs | −0.3% | 0.83 |
+
+- **`detect_no_exec`** pays for finding Groq cards: reading the kernel's PCI
+  list takes about 0.14 ms, most of it the kernel writing the list. It is
+  one read, where a walk of `/sys/bus/pci/devices` opens a file per device. A
+  detection that runs tools takes about 250 ms here.
+- **`lazy_npu_query`** no longer lists `/dev` for the Samsung and MediaTek
+  checks, and the scans that remain skip most names on their first byte.
+- **`best_available_13dev`** read 7% slower (p = 0.003) in the suite's 96 runs.
+  Its code did not change, and the 168 runs in the table, of that suite alone,
+  did not repeat it.
+- The x86_64 CLI with `CYRIUS_DCE=1` is 207,368 B, from 203,192 B.
+
 ## [2.5.7] — 2026-12-24 — cyrius 6.7.24, a sleeping GPU stays asleep, plans and prices from an arena
 
 A toolchain and dependency update, plus the four open issues that could be

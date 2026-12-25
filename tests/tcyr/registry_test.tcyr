@@ -767,18 +767,6 @@ fn test_cached_ttl() {
     return 0;
 }
 
-# The deprecated disk cache is an in-memory cache with no file (2.5.1).
-fn test_disk_cached_in_memory() {
-    var c = disk_cached_new(3600);
-    assert_eq(disk_cached_cache_path(c), 0, "no cache file");
-    var r1 = disk_cached_get(c);
-    var r2 = disk_cached_get(c);
-    assert_eq(r1, r2, "disk_cached: same registry within the TTL");
-    disk_cached_invalidate(c);
-    assert(disk_cached_get(c) != r1, "disk_cached: detected again after invalidate");
-    return 0;
-}
-
 # Readers of a warm cache on several threads all get the one registry, and a
 # reader after an invalidate gets a fresh one.
 var _cr_cache = 0;
@@ -1556,7 +1544,6 @@ test_lazy_matches_full_detection();
 test_lazy_asic_query_no_nvidia_smi();
 test_monotonic_clock();
 test_cached_ttl();
-test_disk_cached_in_memory();
 test_cached_readers_concurrent();
 test_threaded_sync_fallback();
 test_detection_entry_points();
