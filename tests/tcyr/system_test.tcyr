@@ -424,6 +424,39 @@ fn _child_data_dir() {
     return 0;
 }
 
+# AI_HWACCEL_DATA_DIR in a child's environment: a directory is used, and kept
+# after the first look (2.5.7: getenv copies the value on every call), and an
+# empty one reads as unset (through 2.5.6 "" gave "/VERSION" on POSIX).
+fn test_data_dir_env() {
+    var env = vec_new();
+    vec_push(env, "AI_HWACCEL_DATA_DIR=/srv/aihw");
+    assert_eq(exec_env(_child_args("data-env", 0), env), 0, "data dir env: used, one copy kept");
+    var none = vec_new();
+    vec_push(none, "AI_HWACCEL_DATA_DIR=");
+    assert_eq(exec_env(_child_args("data-env-empty", 0), none), 0, "data dir env: empty is unset");
+    return 0;
+}
+
+fn _child_data_env() {
+    var al = arena_allocator_growable(4096);
+    if (streq(data_file_path_a(al, "VERSION"), "/srv/aihw/VERSION") != 1) { return 1; }
+    var u = alloc_used();
+    var i = 0;
+    while (i < 5) {
+        if (streq(data_file_path_a(al, "VERSION"), "/srv/aihw/VERSION") != 1) { return 1; }
+        i = i + 1;
+    }
+    if (alloc_used() != u) { return 2; }
+    data_dir_set("/elsewhere");
+    if (streq(data_file_path("VERSION"), "/elsewhere/VERSION") != 1) { return 3; }
+    return 0;
+}
+
+fn _child_data_env_empty() {
+    if (streq(data_file_path("VERSION"), "VERSION") != 1) { return 1; }
+    return 0;
+}
+
 # --- Run all tests ---
 
 alloc_init();
@@ -435,6 +468,8 @@ if (argc() > 2) {
         if (streq(argv(2), "env-race") == 1) { code = _child_env_race(); }
         if (streq(argv(2), "data-dir") == 1) { code = _child_data_dir(); }
         if (streq(argv(2), "gaudi-mask") == 1) { code = _child_gaudi_mask(); }
+        if (streq(argv(2), "data-env") == 1) { code = _child_data_env(); }
+        if (streq(argv(2), "data-env-empty") == 1) { code = _child_data_env_empty(); }
         syscall(60, code);
     }
 }
@@ -450,6 +485,7 @@ test_threaded_mask();
 test_threaded_first_getenv();
 test_selective_mask_runs_tools();
 test_data_dir_not_from_argv();
+test_data_dir_env();
 
 var fails = assert_summary();
 syscall(60, fails);

@@ -12,13 +12,13 @@ decide how to quantize and shard a model across them.
 
 | Metric | Value |
 |--------|-------|
-| Binary size | **289 KB** (x86_64 ELF, `CYRIUS_DCE=1`) |
-| Compiler | Cyrius cycc 6.7.18 |
-| Tests | 2554 assertions (19 test units), 8 fuzz harnesses |
-| Fuzz harnesses | 7 |
+| Binary size | **203 KB** (x86_64 ELF, `CYRIUS_DCE=1`) |
+| Compiler | Cyrius cycc 6.7.24 |
+| Tests | 2734 assertions (19 test units), 8 fuzz harnesses |
+| Fuzz harnesses | 8 |
 | Dependencies | **0** third-party (bayan's JSON sublib: first-party, optional) |
 | Hardware families | 18 |
-| Derived structs | 16 (`#derive(accessors)`) |
+| Derived structs | 18 (`#derive(accessors)`) |
 
 ## Supported Hardware
 
@@ -280,13 +280,13 @@ the `warnings` array names the missing tool. Detection itself doesn't fail.
 ```sh
 cyrius lib sync                                # Repopulate lib/ from the version-pinned stdlib snapshot
 cyrius deps                                    # Resolve non-stdlib [deps.*] entries (bayan) + transitive stdlib leaves
-CYRIUS_DCE=1 cyrius build src/main.cyr build/ai-hwaccel   # Build (≈289 KB ELF, x86_64)
+CYRIUS_DCE=1 cyrius build src/main.cyr build/ai-hwaccel   # Build (≈203 KB ELF, x86_64)
 cyrius vet src/main.cyr                        # Include-graph audit
 for f in src/*.cyr src/detect/*.cyr; do cyrius lint --strict "$f"; done # Static analysis (fails on a warning)
 for f in src/*.cyr src/detect/*.cyr tests/tcyr/*.tcyr fuzz/*.fcyr benches/*.bcyr; do cyrius fmt "$f" --check; done
                                                # Format check (plain `cyrius fmt <file>` rewrites the file)
 
-# Test suite — 19 units under tests/tcyr/, 2554 assertions total. Run from the
+# Test suite — 19 units under tests/tcyr/, 2734 assertions total. Run from the
 # repository root: some tests read tests/fixtures/.
 for t in tests/tcyr/*.tcyr; do
     CYRIUS_DCE=1 cyrius build "$t" "/tmp/$(basename $t .tcyr)"
@@ -307,7 +307,7 @@ done
 | `gpu_parser_test.tcyr` | CUDA / Gaudi / Neuron output parsing; Vulkan against real `vulkaninfo` captures (`tests/fixtures/vulkaninfo/`) |
 | `backend_test.tcyr` | Apple / Intel / AMD XDNA / cloud ASIC / edge |
 | `io_test.tcyr` | `which`, `run_tool`, CSV / sysfs / path helpers |
-| `topology_test.tcyr` | interconnect / bandwidth / PCIe / storage / NVSwitch |
+| `topology_test.tcyr` | interconnect / bandwidth / PCIe / a sleeping GPU / storage / NVSwitch |
 | `planning_test.tcyr` | sharding plans + training memory + model checks |
 | `model_format_test.tcyr` | SafeTensors / GGUF / ONNX / PyTorch headers |
 | `json_output_test.tcyr` | JSON serialization (registry, summary, profile) |

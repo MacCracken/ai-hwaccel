@@ -261,7 +261,18 @@ struct shard {
 var MODEL_SHARD_SIZE = sizeof(shard);
 
 fn model_shard_new(sid, lstart, lend, devtype, devid, membytes) {
-    var ms = alloc(sizeof(shard));
+    return model_shard_new_a(default_alloc(), sid, lstart, lend, devtype, devid, membytes);
+}
+
+# model_shard_new from Allocator `a` (2.5.7), or 0 when `a` is out of room.
+fn model_shard_new_a(a, sid, lstart, lend, devtype, devid, membytes) {
+    var ms = alloc_via(a, sizeof(shard));
+    if (ms == 0) { return 0; }
+    return _shard_fill(ms, sid, lstart, lend, devtype, devid, membytes);
+}
+
+# Write a shard into the sizeof(shard) bytes at `ms`; returns ms.
+fn _shard_fill(ms, sid, lstart, lend, devtype, devid, membytes) {
     shard_set_id(ms, sid);
     shard_set_layer_start(ms, lstart);
     shard_set_layer_end(ms, lend);
@@ -306,8 +317,17 @@ struct plan {
 var SHARDING_PLAN_SIZE = sizeof(plan);
 
 fn sharding_plan_new(strategy, count) {
-    var sp = alloc(sizeof(plan));
-    plan_set_shards(sp, vec_new());
+    return sharding_plan_new_a(default_alloc(), strategy, count);
+}
+
+# sharding_plan_new from Allocator `a` (2.5.7), its shard vec too, or 0 when
+# `a` is out of room. Add its shards with plan_add_shard_a and the same `a`.
+fn sharding_plan_new_a(a, strategy, count) {
+    var sp = alloc_via(a, sizeof(plan));
+    if (sp == 0) { return 0; }
+    var shards = vec_new_a(a);
+    if (shards == 0) { return 0; }
+    plan_set_shards(sp, shards);
     plan_set_strategy(sp, strategy);
     plan_set_strategy_count(sp, count);
     plan_set_total_memory(sp, 0);
@@ -319,6 +339,12 @@ fn sharding_plan_new(strategy, count) {
 fn plan_add_shard(sp, ms) {
     vec_push(plan_shards(sp), ms);
     return 0;
+}
+
+# plan_add_shard for a plan from sharding_plan_new_a(a, ...) (2.5.7): 0, or -1
+# with the plan unchanged when `a` has no room for a longer vec.
+fn plan_add_shard_a(a, sp, ms) {
+    return vec_push_a(a, plan_shards(sp), ms);
 }
 
 fn plan_num_shards(sp) {

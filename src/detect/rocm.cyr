@@ -282,10 +282,16 @@ fn detect_rocm_at(profiles, drm, kfd) {
             profile_set_mem_free(p, mem_total - mem_used);
         }
 
+        # A card that is asleep keeps its sensors unread (2.5.7): before
+        # Linux 6.13 amdgpu powered it up to answer them, and since then it
+        # refuses the read. Its memory, name and address wake nothing.
+        var asleep = pci_dev_asleep(dev);
+
         # Temperature from hwmon (millidegrees C)
         var hwmon_base = sysfs_path(dev, 0, "hwmon");
-        var hwmon_entries = sysfs_list_dir(hwmon_base);
-        if (vec_len(hwmon_entries) > 0) {
+        var hwmon_entries = 0;
+        if (asleep == 0) { hwmon_entries = sysfs_list_dir(hwmon_base); }
+        if (hwmon_entries != 0 && vec_len(hwmon_entries) > 0) {
             var hw_name = vec_get(hwmon_entries, 0);
             var millideg = sysfs_read_int(sysfs_path_str(hwmon_base, hw_name, "temp1_input"));
             if (millideg > 0) { profile_set_temp_c(p, millideg / 1000); }
@@ -299,8 +305,10 @@ fn detect_rocm_at(profiles, drm, kfd) {
         }
 
         # GPU busy percent
-        var gpu_busy = sysfs_read_int(sysfs_path(dev, 0, "gpu_busy_percent"));
-        if (gpu_busy >= 0) { profile_set_gpu_util(p, gpu_busy); }
+        if (asleep == 0) {
+            var gpu_busy = sysfs_read_int(sysfs_path(dev, 0, "gpu_busy_percent"));
+            if (gpu_busy >= 0) { profile_set_gpu_util(p, gpu_busy); }
+        }
 
         # VBIOS version as driver_version
         var vbios = sysfs_read(sysfs_path(dev, 0, "vbios_version"));
@@ -319,7 +327,8 @@ fn detect_rocm_at(profiles, drm, kfd) {
             var gfx = vec_get(nodes, k + 3);
             var cc = rocm_gfx_name(gfx);
             if (cc != 0) { profile_set_compute_cap(p, cc); }
-            var mclk = amd_dpm_max_mhz(sysfs_read(sysfs_path(dev, 0, "pp_dpm_mclk")));
+            var mclk = 0;
+            if (asleep == 0) { mclk = amd_dpm_max_mhz(sysfs_read(sysfs_path(dev, 0, "pp_dpm_mclk"))); }
             var bw = amd_mem_bw_x1000(mclk, vec_get(nodes, k + 4), amd_mem_rate(gfx));
             if (bw > 0) { profile_set_mem_bw_x1000(p, bw); }
         }

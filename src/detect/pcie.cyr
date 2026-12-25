@@ -11,7 +11,8 @@ fn enrich_pcie(profiles) {
 # fake tree. A profile without a PCI address is left alone: through 2.5.4 it
 # got the device_id-th device of the driver's sysfs directory, which lists
 # devices in name-hash order, so on a multi-GPU host each GPU could get
-# another's link.
+# another's link. A device that is asleep, or has a port asleep above it, is
+# left alone too (2.5.7, pcie_link_asleep): its bandwidth stays unknown.
 fn enrich_pcie_at(profiles, root) {
     var np = vec_len(profiles);
     var pi = 0;
@@ -24,6 +25,7 @@ fn enrich_pcie_at(profiles, root) {
         var bdf = profile_pci_bdf(p);
         if (bdf == 0) { continue; }
         var dev = sysfs_path(root, bdf, 0);
+        if (pcie_link_asleep(dev) == 1) { continue; }
 
         var width = pcie_link_cap(dev, "max_link_width", "current_link_width", 0);
         var speed = pcie_link_cap(dev, "max_link_speed", "current_link_speed", 1);
@@ -83,4 +85,24 @@ fn pcie_link_cap(dev, max_name, cur_name, is_speed) {
         depth = depth + 1;
     }
     return v;
+}
+
+# 1 when the device at sysfs dir `dev` (a cstr) or a bridge pcie_link_cap
+# reads above it is asleep (pci_dev_asleep), else 0. The kernel resumes a
+# powered-off device, and any suspended port above it, to answer a read of
+# max_link_width, current_link_width or current_link_speed
+# (pci_config_pm_runtime_get in drivers/pci/pci.c), so through 2.5.6 every
+# detection powered up a laptop's idle second GPU, registry_detect_no_exec
+# among them. The walk is pcie_link_cap's; `vendor` wakes nothing.
+fn pcie_link_asleep(dev) {
+    if (pci_dev_asleep(dev) == 1) { return 1; }
+    var up = sysfs_path(dev, "..", 0);
+    var depth = 0;
+    while (depth < 4) {
+        if (pci_dev_asleep(up) == 1) { return 1; }
+        if (parse_hex_field(sysfs_read(sysfs_path(up, 0, "vendor"))) != PCI_VENDOR_AMD) { break; }
+        up = sysfs_path(up, "..", 0);
+        depth = depth + 1;
+    }
+    return 0;
 }

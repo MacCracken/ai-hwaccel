@@ -8,7 +8,7 @@ Build the binary from source with the toolchain `cyrius.cyml` pins:
 
 ```sh
 cyrius lib sync && cyrius deps
-CYRIUS_DCE=1 cyrius build src/main.cyr build/ai-hwaccel   # ≈289 KB, x86_64
+CYRIUS_DCE=1 cyrius build src/main.cyr build/ai-hwaccel   # ≈203 KB, x86_64
 ```
 
 `CYRIUS_DCE=1` drops unreachable code and gives the smallest binary. Every
@@ -26,6 +26,24 @@ name `ai-hwaccel`; never install it by name from an index (see
 outside the repository, point it at the directory holding `data/` with
 `--data-dir <path>` or `AI_HWACCEL_DATA_DIR`. A long-lived library consumer
 that replaces the file calls `cloud_pricing_reload()`.
+
+### Plans and prices in a server
+
+The default heap never frees, so each answer of `reg_plan_sharding`,
+`recommend_instances` and `cost_to_json` stays until the process ends. A server
+passes the request's arena to the `_a` forms instead (2.5.7):
+
+```cyrius
+var a = arena_allocator_growable(262144);
+
+var sp = reg_plan_sharding_a(a, r, 70000000000, QUANT_BF16);
+if (sp != 0) {                      # 0: the arena is out of room
+    var sb = str_builder_new_a(a);
+    plan_to_json(sb, sp);           # grows from `a` on cyrius 6.7.21 and later
+    # send str_builder_build_a(a, sb)
+}
+reset_via(a);                       # the plan and its text are gone
+```
 
 ## Detection behaviour
 

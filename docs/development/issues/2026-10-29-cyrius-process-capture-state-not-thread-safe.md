@@ -8,7 +8,12 @@ working GPU that way.
 **Owner: CYRIUS (upstream).** `lib/process.cyr` and `lib/process_win.cyr`
 are vendored stdlib; ai-hwaccel never edits `lib/`.
 **Repos:** cyrius `6.7.18` · ai-hwaccel `2.5.5`
-**Status:** OPEN upstream. ai-hwaccel 2.5.5 works around it by serialising
+**Status:** OPEN upstream, **still open at cyrius 6.7.24** (checked 2026-12-24):
+with the mutex taken out of `cmd_capture` in a copy of the tree,
+`cyrius test tests/tcyr/io_test.tcyr` fails 3 asserts on 3 of 3 runs, in
+`test_run_tool_threaded_cut` (a healthy tool's output lost, a false timeout
+warning) and `test_capture_pipe_not_inherited` ("got 2, expected 1"). The source
+still has all four parts below. The mutex stays. ai-hwaccel 2.5.5 works around it by serialising
 every capture (`cmd_capture` in `src/detect/command.cyr`, its own mutex), so
 `registry_detect_threaded`'s detector threads still overlap everything but
 the tools. Remove the mutex once the pinned cyrius fixes all four parts below.

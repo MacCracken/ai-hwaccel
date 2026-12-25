@@ -103,7 +103,7 @@ fn _print_str(s) {
     return 0;
 }
 
-fn _print_line(s) {
+fn _cli_print_line(s) {
     _print_str(s);
     syscall(1, 1, "\n", 1);
     return 0;
@@ -148,7 +148,7 @@ fn _print_table(r) {
         cli_table_cell(sb, family_name(profile_family(p)), 7);
         if (profile_available(p) == 1) { str_builder_add_cstr(sb, "OK"); }
         else { str_builder_add_cstr(sb, "N/A"); }
-        _print_line(str_builder_build(sb));
+        _cli_print_line(str_builder_build(sb));
     }
     return 0;
 }
@@ -241,7 +241,7 @@ fn _handle_train(model_str) {
     var est = estimate_training_memory(params_m, method, TARGET_GPU);
     var sb = str_builder_new();
     training_to_json(sb, est);
-    _print_line(str_builder_build(sb));
+    _cli_print_line(str_builder_build(sb));
     return 0;
 }
 
@@ -251,7 +251,7 @@ fn _handle_plan(registry, model_str) {
     var plan = reg_plan_sharding(registry, model_params_from_str(model_str), _quant_arg());
     var sb = str_builder_new();
     plan_to_json(sb, plan);
-    _print_line(str_builder_build(sb));
+    _cli_print_line(str_builder_build(sb));
     return 0;
 }
 
@@ -297,7 +297,7 @@ var cost_val = _get_val("--cost");
 if (cost_val != 0) {
     if (_has_flag("--json") == 1) {
         _catalogue_ok();
-        _print_line(cost_to_json(cost_val, _quant_arg()));
+        _cli_print_line(cost_to_json(cost_val, _quant_arg()));
     } else {
         _handle_cost(cost_val);
     }
@@ -330,10 +330,10 @@ if (plan_val != 0) {
 if (_has_flag("--table") == 1) {
     _print_table(registry);
 } elif (_has_flag("--summary") == 1) {
-    _print_line(registry_to_summary_json(registry));
+    _cli_print_line(registry_to_summary_json(registry));
 } else {
     # Default: full JSON
-    _print_line(registry_to_json(registry));
+    _cli_print_line(registry_to_json(registry));
 }
 
 syscall(60, 0);

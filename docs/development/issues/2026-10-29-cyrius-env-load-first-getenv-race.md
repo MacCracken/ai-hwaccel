@@ -7,7 +7,10 @@ every run once its environment passed about 32 KB.
 **Owner: CYRIUS (upstream).** `lib/io.cyr` is vendored stdlib; ai-hwaccel
 never edits `lib/`.
 **Repos:** cyrius `6.7.18` · ai-hwaccel `2.5.5`
-**Status:** OPEN upstream. ai-hwaccel 2.5.5 loads the environment on the
+**Status:** OPEN upstream, **still open at cyrius 6.7.24** (checked 2026-12-24):
+with the `env_block(0)` preload taken out of a copy of the tree,
+`cyrius test tests/tcyr/system_test.tcyr` fails `test_threaded_first_getenv` on
+3 of 3 runs ("got 0, expected 5"). The preload stays. ai-hwaccel 2.5.5 loads the environment on the
 calling thread before it starts detector threads (`env_block(0)` in
 `registry_detect_threaded_with`, src/async_detect.cyr), and the TTL cache
 detects under its lock, so two first misses no longer detect at once. Two

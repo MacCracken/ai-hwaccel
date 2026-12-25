@@ -376,6 +376,200 @@ fn test_vulkan_sysfs_fake_tree(t) {
     return 0;
 }
 
+# --- A GPU that is asleep (2.5.7) ---
+#
+# Reading some of a sleeping device's files makes the kernel power it up, so
+# what matters is which files are opened, not only what the profile says. An
+# inotify watch on each directory counts the opens.
+
+# A Radeon at 0000:03:00.0 behind its root port 0000:00:01.1, with sensors.
+fn _sl_build() {
+    var t = _ft_new();
+    _ft_dir(t, "devices");
+    var port = "devices/0000:00:01.1";
+    _ft_pci_dev(t, port, "16.0 GT/s PCIe\n", "16.0 GT/s PCIe\n", "8\n");
+    _ft_file(t, "devices/0000:00:01.1/vendor", "0x1022\n");
+    _ft_dir(t, "devices/0000:00:01.1/power");
+    _ft_file(t, "devices/0000:00:01.1/power/runtime_status", "active\n");
+    _ft_file(t, "devices/0000:00:01.1/power_state", "D0\n");
+    var g = "devices/0000:00:01.1/0000:03:00.0/";
+    _ft_pci_dev(t, "devices/0000:00:01.1/0000:03:00.0", "16.0 GT/s PCIe\n", "2.5 GT/s PCIe\n", "8\n");
+    _ft_file(t, _ft_cat(g, "vendor"), "0x1002\n");
+    _ft_file(t, _ft_cat(g, "device"), "0x73ff\n");
+    _ft_file(t, _ft_cat(g, "mem_info_vram_total"), "8573157376\n");
+    _ft_file(t, _ft_cat(g, "mem_info_vram_used"), "16777216\n");
+    _ft_file(t, _ft_cat(g, "gpu_busy_percent"), "3\n");
+    _ft_file(t, _ft_cat(g, "pp_dpm_mclk"), "0: 96Mhz *\n1: 875Mhz\n");
+    _ft_dir(t, "devices/0000:00:01.1/0000:03:00.0/power");
+    _ft_file(t, _ft_cat(g, "power/runtime_status"), "active\n");
+    _ft_file(t, _ft_cat(g, "power_state"), "D0\n");
+    _ft_dir(t, "devices/0000:00:01.1/0000:03:00.0/hwmon");
+    _ft_dir(t, "devices/0000:00:01.1/0000:03:00.0/hwmon/hwmon4");
+    _ft_file(t, _ft_cat(g, "hwmon/hwmon4/temp1_input"), "41000\n");
+    _ft_file(t, _ft_cat(g, "hwmon/hwmon4/power1_average"), "7000000\n");
+    _ft_link(t, _ft_cat(g, "driver"), "../../../drivers/amdgpu");
+    _ft_dir(t, "pci");
+    _ft_link(t, "pci/0000:03:00.0", "../devices/0000:00:01.1/0000:03:00.0");
+    _ft_dir(t, "drm");
+    _ft_dir(t, "drm/card1");
+    _ft_link(t, "drm/card1/device", "../../devices/0000:00:01.1/0000:03:00.0");
+    # KFD's node of the card: location_id 768 is 03:00.0, a 128-bit GDDR6 bus.
+    _ft_dir(t, "kfd");
+    _ft_dir(t, "kfd/1");
+    _ft_file(t, "kfd/1/properties", "location_id 768\ndomain 0\ndevice_id 29695\ngfx_target_version 100302\n");
+    _ft_dir(t, "kfd/1/mem_banks");
+    _ft_dir(t, "kfd/1/mem_banks/0");
+    _ft_file(t, "kfd/1/mem_banks/0/properties", "width 128\n");
+    return t;
+}
+
+# Rewrite one file of the tree.
+fn _sl_set(t, rel, text) {
+    file_write_all(_ft_path(t, rel), text, strlen(text));
+    return 0;
+}
+
+# How the last _sl_run went: opens of the port's and the card's link files,
+# opens of the card's sensors, and its one profile.
+var _sl_links = 0;
+var _sl_sensors = 0;
+var _sl_prof = 0;
+
+# Count the opens inotify queued on `fd` by file name.
+fn _sl_count(fd) {
+    var pfd[8];
+    store32(&pfd, fd);
+    store16(&pfd + 4, 1);   # POLLIN
+    store16(&pfd + 6, 0);
+    var ev = alloc(16384);
+    while (syscall(7, &pfd, 1, 0) > 0) {
+        var n = sys_read(fd, ev, 16384);
+        if (n <= 0) { break; }
+        var o = 0;
+        while (o < n) {
+            var name = ev + o + 16;
+            if (load32(ev + o + 12) > 0) {
+                var s = str_from(name);
+                if (str_starts_with(s, "max_link_") == 1) { _sl_links = _sl_links + 1; }
+                if (str_starts_with(s, "current_link_") == 1) { _sl_links = _sl_links + 1; }
+                if (str_starts_with(s, "temp1_") == 1) { _sl_sensors = _sl_sensors + 1; }
+                if (str_starts_with(s, "power1_") == 1) { _sl_sensors = _sl_sensors + 1; }
+                if (streq(name, "gpu_busy_percent") == 1) { _sl_sensors = _sl_sensors + 1; }
+                if (streq(name, "pp_dpm_mclk") == 1) { _sl_sensors = _sl_sensors + 1; }
+            }
+            o = o + 16 + load32(ev + o + 12);
+        }
+    }
+    return 0;
+}
+
+# Detect and enrich the tree's card with every directory watched (IN_OPEN).
+fn _sl_run(t) {
+    _sl_links = 0;
+    _sl_sensors = 0;
+    _sl_prof = 0;
+    var fd = sys_inotify_init();
+    assert(fd >= 0, "asleep: inotify");
+    assert(sys_inotify_add_watch(fd, _ft_path(t, "devices/0000:00:01.1"), 0x20) >= 0, "asleep: port watched");
+    assert(sys_inotify_add_watch(fd, _ft_path(t, "pci/0000:03:00.0"), 0x20) >= 0, "asleep: card watched");
+    assert(sys_inotify_add_watch(fd, _ft_path(t, "pci/0000:03:00.0/hwmon/hwmon4"), 0x20) >= 0, "asleep: hwmon watched");
+    var profs = vec_new();
+    detect_rocm_at(profs, _ft_path(t, "drm"), _ft_path(t, "kfd"));
+    enrich_pcie_at(profs, _ft_path(t, "pci"));
+    enrich_numa_at(profs, _ft_path(t, "pci"));
+    _sl_count(fd);
+    sys_close(fd);
+    _sl_prof = _by_bdf(profs, "0000:03:00.0");
+    return _sl_prof;
+}
+
+# The card is still found, by name and memory, with nothing that wakes it.
+fn _sl_expect_asleep(t, what) {
+    var p = _sl_run(t);
+    assert(p != 0, what);
+    if (p == 0) { return 0; }
+    assert_eq(_sl_links, 0, _ft_cat(what, ": no link file opened, of the card or its port"));
+    assert_eq(_sl_sensors, 0, _ft_cat(what, ": no sensor opened"));
+    assert_eq(profile_pcie_bw_x1000(p), PROFILE_NONE, _ft_cat(what, ": link unknown"));
+    assert_eq(profile_mem_bw_x1000(p), PROFILE_NONE, _ft_cat(what, ": memory bandwidth unknown"));
+    assert_eq(profile_temp_c(p), PROFILE_NONE, _ft_cat(what, ": temperature unknown"));
+    assert_eq(profile_gpu_util(p), PROFILE_NONE, _ft_cat(what, ": busy unknown"));
+    assert_eq(profile_memory_bytes(p), 8573157376, _ft_cat(what, ": its memory"));
+    assert_eq(profile_pci_id(p), pci_id_make(0x1002, 0x73ff), _ft_cat(what, ": its PCI ID"));
+    assert_streq(profile_compute_cap(p), "gfx1032", _ft_cat(what, ": its gfx target"));
+    return 0;
+}
+
+fn _sl_expect_awake(t, what) {
+    var p = _sl_run(t);
+    assert(p != 0, what);
+    if (p == 0) { return 0; }
+    # The control: the watch does see opens. Width and speed of card and port.
+    assert_eq(_sl_links, 4, _ft_cat(what, ": four link files opened"));
+    assert_eq(_sl_sensors, 4, _ft_cat(what, ": four sensors opened"));
+    assert_eq(profile_pcie_bw_x1000(p), 15744, _ft_cat(what, ": Gen4 x8"));
+    assert_eq(profile_mem_bw_x1000(p), 224000, _ft_cat(what, ": 875 MHz GDDR6, 128 bits"));
+    assert_eq(profile_temp_c(p), 41, _ft_cat(what, ": temperature"));
+    assert_eq(profile_gpu_util(p), 3, _ft_cat(what, ": busy"));
+    return 0;
+}
+
+fn test_asleep_gpu() {
+    var t = _sl_build();
+    var card = "devices/0000:00:01.1/0000:03:00.0/power/runtime_status";
+    var card_ps = "devices/0000:00:01.1/0000:03:00.0/power_state";
+    var port = "devices/0000:00:01.1/power/runtime_status";
+    _sl_expect_awake(t, "active");
+    # A laptop's switched-off second GPU: card and port both down.
+    _sl_set(t, card, "suspended\n");
+    _sl_set(t, card_ps, "D3cold\n");
+    _sl_set(t, port, "suspended\n");
+    _sl_expect_asleep(t, "powered off");
+    _sl_set(t, port, "active\n");
+    _sl_set(t, card_ps, "D3hot\n");
+    _sl_expect_asleep(t, "suspended");
+    _sl_set(t, card, "suspending\n");
+    _sl_expect_asleep(t, "suspending");
+    # Runtime PM off, yet cut from power.
+    _sl_set(t, card, "unsupported\n");
+    _sl_set(t, card_ps, "D3cold\n");
+    _sl_expect_asleep(t, "D3cold alone");
+    # Only the port asleep: the link is left alone, the card is not.
+    _sl_set(t, card, "active\n");
+    _sl_set(t, card_ps, "D0\n");
+    _sl_set(t, port, "suspended\n");
+    var p = _sl_run(t);
+    assert(p != 0, "port asleep: the card is found");
+    if (p != 0) {
+        assert_eq(_sl_links, 0, "port asleep: no link file opened");
+        assert_eq(profile_pcie_bw_x1000(p), PROFILE_NONE, "port asleep: link unknown");
+        assert_eq(profile_temp_c(p), 41, "port asleep: the card's sensors are read");
+    }
+    # Waking up on its own, or no runtime PM at all: read as before.
+    _sl_set(t, port, "active\n");
+    _sl_set(t, card, "resuming\n");
+    _sl_expect_awake(t, "resuming");
+    _sl_set(t, card, "unsupported\n");
+    _sl_expect_awake(t, "unsupported");
+    _ft_remove(t);
+    return 0;
+}
+
+# A sleeping port further up, past a Radeon's own switch, counts; one past
+# where pcie_link_cap stops does not.
+fn test_asleep_walk(t) {
+    var dg = _ft_path(t, "pci/0000:83:00.0");
+    assert_eq(pcie_link_asleep(dg), 0, "walk: no power files, awake");
+    _ft_dir(t, "devices/0000:80:01.1/power");
+    _ft_file(t, "devices/0000:80:01.1/power/runtime_status", "suspended\n");
+    assert_eq(pcie_link_asleep(dg), 1, "walk: the slot's port, past the card's switch");
+    assert_eq(pci_dev_asleep(dg), 0, "walk: the card itself is awake");
+    _ft_dir(t, "devices/0000:a0:01.0/power");
+    _ft_file(t, "devices/0000:a0:01.0/power/runtime_status", "suspended\n");
+    assert_eq(pcie_link_asleep(_ft_path(t, "pci/0000:a3:00.0")), 0, "walk: ends at the board switch, as the reads do");
+    return 0;
+}
+
 # --- Interconnect type names ---
 
 fn test_interconnect_names() {
@@ -467,7 +661,9 @@ var tree = _ft_build();
 test_rocm_fake_tree(tree);
 test_enrich_fake_tree(tree);
 test_vulkan_sysfs_fake_tree(tree);
+test_asleep_walk(tree);
 _ft_remove(tree);
+test_asleep_gpu();
 test_interconnect_names();
 test_storage_names();
 test_ici_bandwidth();

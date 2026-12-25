@@ -92,8 +92,8 @@ fn registry_detect_threaded_with(builder_mask) {
 
     # Load lib/io.cyr's environment cache on this thread before a detector
     # thread can reach which() (2.5.5). _env_load marks the cache loaded,
-    # empty, before it reads /proc/self/environ (macOS: before it copies
-    # envp), so a getenv on another thread in that window answers 0, PATH
+    # empty, before it has copied the process's environment (still so in
+    # cyrius 6.7.24), so a getenv on another thread in that window answers 0, PATH
     # reads as unset, and the tool as not found. A library consumer whose
     # first getenv was this call lost its vendor tools, nearly always once
     # the environment passed about 32 KB. Nothing on Windows or AGNOS, where

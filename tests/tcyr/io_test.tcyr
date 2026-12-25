@@ -826,6 +826,21 @@ fn test_data_dir_set() {
     return 0;
 }
 
+# The path from the caller's Allocator (2.5.7), and 0 when it is refused.
+fn test_data_file_path_a() {
+    var al = arena_allocator_growable(4096);
+    data_dir_set("/opt/aihw");
+    var u = alloc_used();
+    var p = data_file_path_a(al, "data/x.json");
+    assert_eq(alloc_used() - u, 0, "data path: nothing on the default heap");
+    assert_streq(p, "/opt/aihw/data/x.json", "data path: joined");
+    var ta = test_allocator();
+    test_allocator_fail_after(ta, 0);
+    assert_eq(data_file_path_a(ta, "x"), 0, "data path: refused");
+    data_dir_set(0);
+    return 0;
+}
+
 # --- sysfs path building ---
 
 fn test_sysfs_path() {
@@ -888,6 +903,7 @@ test_cgroup_mem_limit_bytes();
 test_dev_entry_id();
 test_dev_dir_scan();
 test_data_dir_set();
+test_data_file_path_a();
 test_sysfs_path();
 test_parse_value_suffix();
 # 2.5.1: the subprocess tests run again. They were skipped while

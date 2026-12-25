@@ -10,58 +10,30 @@ benchmark review (`./scripts/bench-history.sh`), and the bundle is written with
 
 ---
 
-## Start here
+## With the next cyrius pin
 
-### 1. Move the cyrius pin from 6.7.18 to 6.7.24 and check four reports again
+Three problems reported to cyrius are still open at 6.7.24, checked when 2.5.7
+moved the pin. Check them again with each new pin; every issue has the command
+that shows it. 6.8.0 and 6.8.1 are out and were not looked at.
 
-2.5.5 filed four problems with cyrius 6.7.18 (`issues/2026-10-29-*`) and works
-round three of them. The newer releases fix at least one, so a workaround may
-be guarding nothing. After the pin: `rm -rf lib`, `cyrius lib sync`, `cyrius
-deps`, in that order (CLAUDE.md says why). cyrius 6.8.0 is out since 2026-12-21
-and was not looked at here: taking it instead is fine, but check the reports
-against it. What the 6.7.24 source shows, read on 2026-12-22 and not run:
+- **A first `getenv` on two threads**
+  (`issues/2026-10-29-cyrius-env-load-first-getenv-race.md`). When fixed, remove
+  the `env_block(0)` preload in `registry_detect_threaded_with`
+  (`src/async_detect.cyr`).
+- **Two captures at once**
+  (`issues/2026-10-29-cyrius-process-capture-state-not-thread-safe.md`). When
+  all four parts are fixed, remove the mutex in `cmd_capture`
+  (`src/detect/command.cyr`), which makes `--threaded` run the tools one at a
+  time.
+- **The deadline on a hung tool**
+  (`issues/2026-10-29-cyrius-capture-deadline-shape.md`). There is no
+  workaround; `test_run_tool_deadline` pins the real cost, about 20 s per hung
+  tool, and will need the new number.
 
-- **Values past 4,096 bytes on Windows: looks fixed**, in 6.7.19. Run the
-  issue's test on Windows once, then remove the `GetEnvironmentVariableA` reader
-  in `cmd_getenv` (`src/detect/command.cyr`).
-- **The first `getenv` on two threads: looks open.** `_env_load` still resets
-  its length before the block is ready. Take the preload (`env_block(0)` in
-  `registry_detect_threaded_with`, `src/async_detect.cyr`) out on a scratch copy
-  and run `test_threaded_first_getenv` (`tests/tcyr/system_test.tcyr`). If it
-  fails, the preload stays.
-- **The deadline on a hung tool: looks open.** `_proc_kill_finish` still ends in
-  a wait without a limit. There is no workaround to remove; the test
-  `test_run_tool_deadline` pins the real cost (about 20 s per hung tool).
-- **Two captures at once: not looked at.** Run the issue's reproduction. Only if
-  it passes, remove the mutex in `cmd_capture`, which makes `--threaded` run the
-  tools one at a time.
-
-Done when each issue says "fixed" or "still open at 6.7.24" with the command
-that showed it, the fixed ones are archived, and every workaround left in `src/`
-names an open issue.
-
-### 2. Do not wake a powered-off GPU to read its link width
-
-`enrich_pcie_at` (`src/detect/pcie.cyr`) reads `max_link_width` of the device
-and of the bridges above it. On a laptop whose second GPU is switched off, that
-read makes the kernel power it up, which costs time and battery. So do
-`current_link_width` and `current_link_speed`, read when a `max_*` read fails;
-`max_link_speed` alone does not. This happens in every detection,
-`registry_detect_no_exec()` included, whose callers chose it to have no side
-effects: mihi calls it, and `iam` calls mihi at login. The kernel sources and
-the reasoning are in
-`issues/2026-10-30-no-exec-pcie-pass-resumes-powered-off-gpu.md`.
-
-- Read `power/runtime_status` (and `power_state`) of the device and of each
-  bridge above it first. Reading those wakes nothing. If one is suspended, skip
-  the link and leave the bandwidth unknown.
-- First step: a made-up device tree for `enrich_pcie_at`, which already takes its
-  root directory, with one device marked `suspended`.
-- Done when the test shows that no `max_link_*` file of that device is opened and
-  that its bandwidth reads as unknown (`PROFILE_NONE`), and an active device
-  reads as before.
-- To decide: whether the ordinary detection skips it too, or only the no-exec
-  one. It has not been reproduced on a real laptop with two GPUs.
+After the pin: `rm -rf lib`, `cyrius lib sync`, `cyrius deps`, in that order
+(CLAUDE.md says why), and build the CLI as well as the tests. No test unit
+includes `src/main.cyr`, so a name it shares with a new stdlib function shows
+only there.
 
 ---
 
@@ -103,6 +75,11 @@ work.
     `compute_capability` from KFD's `gfx_target_version`, and clips the PCIe
     link past the card's own switch to the slot; only the Renoir APU on the
     dev host has confirmed it.
+  - [ ] A laptop with two GPUs, the second one powered off (D3cold): confirm
+    that a detection leaves it off, and still lists it. 2.5.7 skips the link
+    and amdgpu's sensors of a sleeping card, from the kernel source and a
+    made-up device tree. The commands are in
+    `issues/archived/2026-10-30-no-exec-pcie-pass-resumes-powered-off-gpu.md`.
   - [ ] Google TPU v5e / v5p: `/sys/class/accel/*/device/{driver,vendor}` on a
     GCE v5 slice. Since 2.5.5 an accel node is a TPU only when nothing says
     otherwise (driver, PCI vendor 0x1ae0); a real TPU VM must still be found.
@@ -228,7 +205,7 @@ scale.
   already select backends at run time.
 - [ ] **Android** — HAL `hwbinder` for the NNAPI accelerator list.
 - [ ] **FreeBSD** — DRM sysctl equivalents for GPU detection.
-- [ ] **JS/TS bindings.** cyrius 6.7.18's `--target js` still cannot build
+- [ ] **JS/TS bindings.** cyrius 6.7.24's `--target js` still cannot build
   `src/` ("ts lex error before emit"), and detection needs processes and the
   filesystem anyway. A Node package can wrap the CLI and its JSON, exactly as
   the Python package does.
@@ -249,16 +226,6 @@ scale.
 - **Detectors for more vendors without a recorded capture.** Each one written
   from documentation adds a guess that nothing checks, and six already wait for
   their first test (above).
-
----
-
-## Small corrections to make
-
-- `docs/development/issues/2026-11-04-comment-naming-cyrius-pkg-version-declares-it-in-consumers.md`
-  is resolved upstream: since cyrius 6.7.20 the constant is declared only when
-  code names it, not a comment. Archive it. No comment in `src/` needs changing.
-  hoosh is on 6.7.24 and waits for nothing; a consumer still on 6.7.18 (mihi,
-  iam, chakshu) is cured by moving its own pin.
 
 ---
 

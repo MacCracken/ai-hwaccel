@@ -435,6 +435,24 @@ fn sysfs_path_str(base, entry_str, suffix) {
     return str_data(str_builder_build(sb));
 }
 
+# 1 when the PCI device at sysfs dir `dev` (a cstr) is asleep, else 0 (2.5.7):
+# its power/runtime_status is "suspended" or "suspending", or its power_state
+# is "D3cold". The kernel answers both from memory. Several of a device's
+# other attributes wake it: its link width and current link speed on every
+# kernel, and amdgpu's sensors before 6.13. A device without these files
+# (a kernel without runtime power management) counts as awake.
+fn pci_dev_asleep(dev) {
+    var rs = sysfs_read(sysfs_path(dev, 0, "power/runtime_status"));
+    if (rs != 0) {
+        if (str_starts_with(rs, "suspend") == 1) { return 1; }
+    }
+    var ps = sysfs_read(sysfs_path(dev, 0, "power_state"));
+    if (ps != 0) {
+        if (str_eq_cstr(ps, "D3cold") == 1) { return 1; }
+    }
+    return 0;
+}
+
 # The decimal number a Str starts with, after blanks (space or tab), in
 # thousandths: "64.67" -> 64670, " 2.5 GT/s" -> 2500, "16.0" -> 16000,
 # "450" -> 450000, "70." -> 70000. Fraction digits past the third are

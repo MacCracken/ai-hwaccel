@@ -7,9 +7,165 @@ This project uses [semantic versioning](https://semver.org/) as of v0.19.3.
 
 ## [Unreleased]
 
-### Changed
+## [2.5.7] — 2026-12-24 — cyrius 6.7.24, a sleeping GPU stays asleep, plans and prices from an arena
 
-- **Docs:** murti is no longer listed as a consumer in `README.md` or `CLAUDE.md`. Its Rust repo was deleted on 2026-11-10, and no Cyrius port is coming: the model-load seam it was planned as lives in hoosh, which is already listed. Older entries that name murti are left as written. No code change.
+A toolchain and dependency update, plus the four open issues that could be
+closed. Three problems reported to cyrius are still there at 6.7.24, so their
+workarounds stay.
+
+### Changed — toolchain and dependencies
+
+- **cyrius `6.7.18` → `6.7.24`.** `./lib/` was re-vendored from an empty tree
+  (`lib sync`, then `deps`): 54 files, two more than before, `alloc_scope.cyr`
+  and `cpuid.cyr`.
+- **bayan `1.11.1` → `1.11.9`**, the latest tag (commit `26d402d`).
+- **The binaries are smaller.** The x86_64 CLI with `CYRIUS_DCE=1` is 203,192 B,
+  from 288,864 B. The aarch64 one is 666,040 B, from 751,496 B, and the Windows
+  EXE 657,408 B, from 738,304 B.
+- The CLI's `_print_line` is now `_cli_print_line`: 6.7.24's `lib/string.cyr`
+  has a function of the old name, and the CLI no longer built. The bundle never
+  held it.
+
+### Fixed
+
+- **Detection powered a sleeping GPU back on.** On a laptop whose second GPU is
+  switched off, reading its PCIe link width makes the kernel power it up, and
+  every detection did that, `registry_detect_no_exec()` included. Detection now
+  asks first whether the card, or a bridge above it, is asleep. If so it leaves
+  the link alone.
+  - **For an AMD card, four sensors are skipped too:** temperature, power,
+    utilization and the memory clock. On kernels before 6.13, reading those
+    also wakes the card.
+  - **What a caller sees:** a sleeping GPU is still listed, with its name,
+    memory, PCI ID and gfx target, but without `pcie_bandwidth_x1000`, and on
+    AMD without `temperature_c`, `power_x1000`, `gpu_utilization_percent` and
+    `mem_bandwidth_x1000`. This holds for every way of detecting, not only the
+    no-exec one. A GPU that is awake reads as before.
+  - **Not seen on real hardware.** The bug and the fix come from the kernel
+    source and a made-up device tree; no laptop with two GPUs was available.
+  - ([issue 2026-10-30-no-exec-pcie-pass-resumes-powered-off-gpu](docs/development/issues/archived/2026-10-30-no-exec-pcie-pass-resumes-powered-off-gpu.md))
+- **An empty `AI_HWACCEL_DATA_DIR` counts as unset.** It used to give
+  `/data/cloud_pricing.json`; now the path is relative, as with no variable.
+- **A comment in the bundle declared a constant in every consumer** built with a
+  cyrius older than 6.7.20. It is reworded.
+  ([issue 2026-11-04-comment-naming-cyrius-pkg-version](docs/development/issues/archived/2026-11-04-comment-naming-cyrius-pkg-version-declares-it-in-consumers.md))
+
+### Added
+
+- **Plans and prices from an allocator of your own**, asked for by hoosh: a
+  server that answers from a request's arena no longer keeps each answer for
+  good. `reg_plan_sharding_a`, `sharding_plan_new_a`, `model_shard_new_a`,
+  `plan_add_shard_a`, `recommend_instances_a`, `recommend_instances_from_a`,
+  `cost_to_json_a`, `inst_rec_new_a` and `data_file_path_a` take the allocator
+  first. The old names work as before and use the default heap.
+  - **0 means the allocator is out of room**, never a shorter plan, a CPU
+    fallback or an empty list. (`plan_add_shard_a` gives -1.)
+  - `plan_to_json` has no new form and needs none: it writes into your builder,
+    which grows from the allocator that made it on cyrius 6.7.21 and later.
+  - ([issue 2026-12-23-hoosh-the-planner-and-the-cost-table](docs/development/issues/archived/2026-12-23-hoosh-the-planner-and-the-cost-table-keep-each-answer.md))
+
+### Removed
+
+- **The Windows reader for long environment variables.** cyrius 6.7.19 fixed
+  `getenv` for values of 4,096 characters and more. Checked on a Windows 11 host
+  with a 7,315-character `PATH`, and with the release EXE behind one of over
+  6,000.
+  ([issue 2026-10-29-cyrius-pe-getenv-4096-cap](docs/development/issues/archived/2026-10-29-cyrius-pe-getenv-4096-cap.md))
+
+### Still open in cyrius 6.7.24
+
+Each was checked by taking the workaround out of a copy and running the test
+that guards it:
+
+- **A first `getenv` on two threads** still loses the variable: the test fails 3
+  of 3 runs. The preload stays.
+- **Two captures at once** still spoil each other: 3 asserts fail on 3 of 3
+  runs. `--threaded` keeps running its tools one at a time.
+- **A hung tool still costs twice its deadline**: 615 ms under a 300 ms bound.
+  There is no workaround to remove.
+
+### Consumers
+
+- **A Windows consumer needs cyrius 6.7.19 or later** for a `PATH` of 4,096
+  characters or more, now that the reader above is gone.
+- **Text held in an arena needs 6.7.21 or later.** On an older cyrius the new
+  forms work, but a builder still grows from the default heap: a small test
+  program that plans, prices and prints from an arena left 2,304 B behind on
+  6.7.18 and nothing on 6.7.24.
+- The bundle compiles on 6.7.18, which daimon, samay, mihi, iam and chakshu
+  still pin, and its `# Requires` block is unchanged. No consumer defines any of
+  its new names.
+- **hoosh:** its two test units (6,020 and 74 assertions) pass against this
+  bundle, in a copy. It has to call the new forms to stop keeping its answers.
+
+### Tests
+
+- 2554 → 2734 assertions, still in 19 units: a made-up device tree with a
+  sleeping card, counting which files are opened; every planner branch and the
+  cost table from an arena, with the default heap checked to the byte; an
+  allocator that refuses each request in turn; the data directory's variable.
+- **Each change is caught when undone.** 34 mutants, each built and run in a
+  copy of the tree, all fail a test.
+- **On real hosts**, 2.5.6 and 2.5.7 print the same on Linux x86_64, Linux
+  aarch64 (under qemu), Windows 11 and an Apple Silicon Mac, apart from the
+  version, live sensor values and timestamps. The Mac binary was built there by
+  `stage_binary.sh`, as the release builds it.
+
+### Docs
+
+- murti is no longer listed as a consumer in `README.md` or `CLAUDE.md`. Its Rust
+  repo was deleted on 2026-11-10, and no Cyrius port is coming: the model-load
+  seam it was planned as lives in hoosh, which is already listed. Older entries
+  that name murti are left as written.
+- `README.md` gave 7 fuzz harnesses and 16 derived structs; there are 8 and 18.
+
+### Performance
+
+**No row is slower than 2.5.6, and nearly all are 30 to 60% faster.** The gain
+is the new toolchain's, not ours.
+
+Three arms: 2.5.6 as released, 2.5.6's source on the new toolchain and bayan,
+and 2.5.7. The suite rows ran in 112 shuffled, interleaved runs per arm, over 4
+code layouts and 7 pinned CPUs. `detect_no_exec` is not in the suite: it times
+`registry_detect_no_exec()` on the dev host, 125 runs per arm in one layout. The
+host was busy throughout (load about 30 on 16 cores), so trust the ratios and
+not the times. Medians:
+
+| row | 2.5.6 | 2.5.6 source, new toolchain | 2.5.7 | toolchain and bayan | our changes | p (our changes) |
+|---|---:|---:|---:|---:|---:|---:|
+| `parse_cuda_8gpu` | 34.81 µs | 22.43 µs | 22.27 µs | −35.6% | −0.7% | 0.8 |
+| `parse_vulkan_2gpu` | 5.91 µs | 3.54 µs | 3.57 µs | −40.2% | +1.0% | 0.32 |
+| `parse_neuron_2dev` | 4.49 µs | 2.67 µs | 2.71 µs | −40.5% | +1.5% | 0.21 |
+| `detect_safetensors` | 1.18 µs | 682.0 ns | 698.5 ns | −42.0% | +2.4% | 0.051 |
+| `detect_gguf` | 151.0 ns | 107.5 ns | 99.0 ns | −28.8% | −7.9% | 0.25 |
+| `parse_vulkan_summary_renoir` | 35.76 µs | 21.77 µs | 21.71 µs | −39.1% | −0.3% | 0.9 |
+| `vulkan_heaps_uhd600` | 1379.50 µs | 654.88 µs | 648.66 µs | −52.5% | −0.9% | 0.63 |
+| `best_available_13dev` | 505.0 ns | 333.0 ns | 317.0 ns | −34.1% | −4.8% | 0.2 |
+| `total_memory_13dev` | 255.0 ns | 141.0 ns | 138.0 ns | −44.7% | −2.1% | 0.28 |
+| `has_accelerator_13dev` | 42.0 ns | 26.0 ns | 25.0 ns | −38.1% | −3.8% | 0.0018 |
+| `plan_70B_bf16_4gpu` | 3.80 µs | 2.35 µs | 2.08 µs | −38.2% | −11.4% | <0.0001 |
+| `count_family_gpu_13dev` | 612.0 ns | 369.5 ns | 370.0 ns | −39.6% | +0.1% | 0.6 |
+| `json_serialize_13dev` | 54.88 µs | 22.39 µs | 21.78 µs | −59.2% | −2.7% | 0.36 |
+| `json_summary_13dev` | 7.30 µs | 3.63 µs | 3.65 µs | −50.3% | +0.6% | 0.72 |
+| `json_system_io` | 11.61 µs | 4.96 µs | 4.89 µs | −57.3% | −1.4% | 0.74 |
+| `json_plan` | 40.06 µs | 15.71 µs | 15.87 µs | −60.8% | +1.0% | 0.81 |
+| `json_training` | 5.68 µs | 2.29 µs | 2.29 µs | −59.7% | −0.1% | 0.96 |
+| `dedup_17dev` | 2.16 µs | 1.36 µs | 1.35 µs | −37.1% | −0.3% | 0.85 |
+| `profile_from_json_cuda` | 18.27 µs | 10.01 µs | 9.89 µs | −45.2% | −1.2% | 0.16 |
+| `lazy_tpu_query` | 10.00 µs | 9.39 µs | 9.12 µs | −6.1% | −2.8% | 0.52 |
+| `lazy_npu_query` | 161.32 µs | 133.81 µs | 132.26 µs | −17.1% | −1.2% | 0.88 |
+| `detect_no_exec` | 1857.00 µs | 1626.00 µs | 1779.00 µs | −12.4% | +9.4% | 0.00016 |
+
+A change counts when p < 0.01 and it is over 1%. Three of ours do:
+
+- **`plan_70B_bf16_4gpu` is 11% faster.** The first version of the allocator
+  forms made it 7% slower, with one allocator call per shard. A plan now takes
+  its shards in one block.
+- **`detect_no_exec` is 9% slower**, about 0.15 ms per detection: the cost of
+  asking whether the GPU and the bridges above it are asleep, seven small sysfs
+  reads on this host. Against 2.5.6 the row is level (−4.2%, p = 0.21). A
+  detection that runs tools takes about 250 ms here.
+- `has_accelerator_13dev` differs by 1 ns, on code that did not change.
 
 ## [2.5.6] — 2026-11-01 — a TPU pod's profile reads back
 
@@ -384,7 +540,7 @@ listed below.
   `cmd_getenv` now calls `GetEnvironmentVariableA` itself, at the size Windows
   reports. Checked on `cass` with a 6 360-character PATH: 2.5.4 lost
   `vulkaninfo`, and 2.5.5 found it
-  ([issue 2026-10-29-cyrius-pe-getenv-4096-cap](docs/development/issues/2026-10-29-cyrius-pe-getenv-4096-cap.md)).
+  ([issue 2026-10-29-cyrius-pe-getenv-4096-cap](docs/development/issues/archived/2026-10-29-cyrius-pe-getenv-4096-cap.md)).
 - **Windows: Linux paths were read.** `/sys`, `/proc` and `/dev` resolve to
   folders any user can create on `C:\`, and a planted folder could crash the
   program. Those reads now answer "absent" on PE.

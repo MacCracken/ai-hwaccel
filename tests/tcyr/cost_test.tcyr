@@ -361,6 +361,159 @@ fn test_pricing_reload() {
     return 0;
 }
 
+# --- From an Allocator (2.5.7) ---
+
+# Bytes the default heap grew by over three cost queries answered from `al`,
+# after one that may fill the cache of pricing rows.
+fn _ca_growth(al) {
+    reset_via(al);
+    cost_to_json_a(al, "70B", QUANT_BF16);
+    var u = alloc_used();
+    var i = 0;
+    while (i < 3) {
+        reset_via(al);
+        cost_to_json_a(al, "70B", QUANT_BF16);
+        recommend_instances_a(al, 7000000000, QUANT_BF16, CLOUD_GCP);
+        i = i + 1;
+    }
+    return alloc_used() - u;
+}
+
+# A server's request arena holds the whole answer: hoosh measured 2,640 bytes
+# kept per cost request. With a data dir set, without one, with a file that
+# is missing, and with one that has no usable row.
+fn test_cost_from_arena() {
+    var al = arena_allocator_growable(262144);
+    assert_eq(_ca_growth(al), 0, "arena: the shipped file, no data dir");
+    reset_via(al);
+    assert_eq(str_eq(cost_to_json_a(al, "70B", QUANT_BF16), cost_to_json("70B", QUANT_BF16)), 1, "arena: the same answer");
+    assert_eq(str_eq(cost_to_json_a(al, "8x7B", QUANT_BF16), cost_to_json("8x7B", QUANT_BF16)), 1, "arena: an invalid size too");
+    var a = recommend_instances_a(al, 7000000000, QUANT_BF16, CLOUD_GCP);
+    var b = recommend_instances(7000000000, QUANT_BF16, CLOUD_GCP);
+    assert_eq(vec_len(a), vec_len(b), "arena: as many instances");
+    assert(vec_len(b) > 0, "arena: some instances");
+    var i = 0;
+    var same = 1;
+    while (i < vec_len(b) && i < vec_len(a)) {
+        if (rec_instance(vec_get(a, i)) != rec_instance(vec_get(b, i))) { same = 0; }
+        if (rec_headroom_x100(vec_get(a, i)) != rec_headroom_x100(vec_get(b, i))) { same = 0; }
+        i = i + 1;
+    }
+    assert_eq(same, 1, "arena: the same instances, cheapest first");
+
+    var sb = str_builder_new();
+    str_builder_add_cstr(sb, "/tmp/ai-hwaccel-cost-arena-");
+    str_builder_add_int(sb, sys_getpid());
+    var dir = str_data(str_builder_build(sb));
+    var data = sysfs_path(dir, "data", 0);
+    var path = sysfs_path(data, "cloud_pricing.json", 0);
+    sys_mkdir(dir, 0x1ED);
+    sys_mkdir(data, 0x1ED);
+    data_dir_set(dir);
+    assert_eq(_ca_growth(al), 0, "arena: a data dir without the file");
+    assert_eq(vec_len(recommend_instances_a(al, 7000000000, QUANT_BF16, 0 - 1)), 0, "arena: no file, no instances");
+    var junk = "{\"instances\":[{\"name\":\"no-price\",\"total_gpu_memory_gb\":640},{\"name\":\"no-memory\",\"price_per_hour\":1}]}"; #skip-lint
+    file_write_all(path, junk, strlen(junk));
+    assert_eq(_ca_growth(al), 0, "arena: a file without a usable row");
+    var j = "{\"instances\":[{\"name\":\"d1\",\"provider\":\"aws\",\"gpu\":\"H100\",\"gpu_count\":8,\"gpu_memory_gb\":80,\"total_gpu_memory_gb\":640,\"price_per_hour\":9.00}]}"; #skip-lint
+    file_write_all(path, j, strlen(j));
+    assert_eq(_ca_growth(al), 0, "arena: a data dir with the file");
+    # The kept rows and their key are not the arena's.
+    reset_via(al);
+    var scrap = alloc_via(al, 65536);
+    memset(scrap, 90, 65536);
+    var u = alloc_used();
+    recommend_instances_a(al, 7000000000, QUANT_BF16, 0 - 1);
+    assert_eq(alloc_used() - u, 0, "arena: the rows' key outlives it, so the file is not read again");
+    var r = recommend_instances(7000000000, QUANT_BF16, 0 - 1);
+    assert_eq(vec_len(r), 1, "arena: the rows outlive it");
+    if (vec_len(r) == 1) { assert_streq(cloud_inst_name(rec_instance(vec_get(r, 0))), "d1", "arena: and their names"); }
+    sys_unlink(path);
+    sys_rmdir(data);
+    sys_rmdir(dir);
+    data_dir_set(0);
+    cloud_pricing_reload();
+    return 0;
+}
+
+# An Allocator over the default heap that refuses its `at`-th request alone and
+# serves the later ones, as an arena too full for one large block does. (The
+# stdlib's test_allocator refuses everything after the first refusal, which
+# hides a wrong answer built from what still fits.)
+fn _once_alloc(state, size) {
+    var c = load64(state) + 1;
+    store64(state, c);
+    if (c == load64(state + 8)) { return 0; }
+    return alloc(size);
+}
+
+fn _once_realloc(state, old, old_size, new_size) {
+    return 0;
+}
+
+fn _once_ignore(state, p) {
+    return 0;
+}
+
+fn _once_reset(state) {
+    store64(state, 0);
+    return 0;
+}
+
+fn _once_new() {
+    var state = alloc(16);
+    store64(state, 0);
+    store64(state + 8, 0);
+    return allocator_new(&_once_alloc, &_once_realloc, &_once_ignore, &_once_reset, state);
+}
+
+# Refuse the `at`-th request from here (0: none).
+fn _once_at(al, at) {
+    store64(allocator_state(al), 0);
+    store64(allocator_state(al) + 8, at);
+    return 0;
+}
+
+# Refused memory is 0, never an empty list, which would say that nothing fits.
+fn test_cost_out_of_room() {
+    var ta = test_allocator();
+    var cached = 0;
+    while (cached < 2) {
+        # Without the rows cached the file is read through the Allocator too.
+        if (cached == 0) { cloud_pricing_reload(); }
+        reset_via(ta);
+        test_allocator_fail_after(ta, 0 - 1);
+        var full = vec_len(recommend_instances_a(ta, 7000000000, QUANT_BF16, 0 - 1));
+        var need = test_allocator_alloc_count(ta);
+        assert(full > 0 && need > full, "out of room: the list allocates");
+        var bad = 0;
+        var n = 0;
+        while (n < need) {
+            if (cached == 0) { cloud_pricing_reload(); }
+            reset_via(ta);
+            test_allocator_fail_after(ta, n);
+            if (recommend_instances_a(ta, 7000000000, QUANT_BF16, 0 - 1) != 0) { bad = bad + 1; }
+            n = n + 1;
+        }
+        assert_eq(bad, 0, "out of room: 0 at every refused allocation");
+        var one = _once_new();
+        bad = 0;
+        n = 1;
+        while (n <= need) {
+            if (cached == 0) { cloud_pricing_reload(); }
+            _once_at(one, n);
+            if (recommend_instances_a(one, 7000000000, QUANT_BF16, 0 - 1) != 0) { bad = bad + 1; }
+            n = n + 1;
+        }
+        assert_eq(bad, 0, "out of room: 0 when one block alone is refused");
+        cached = cached + 1;
+    }
+    reset_via(ta);
+    test_allocator_fail_after(ta, 0);
+    assert_eq(cost_to_json_a(ta, "7B", QUANT_BF16), 0, "out of room: cost_to_json_a");
+    return 0;
+}
+
 # --- The model catalogue shares the scanners ---
 
 fn test_models_parse_shared_scanner() {
@@ -397,6 +550,8 @@ fn main() {
     test_headroom();
     test_load_from_file();
     test_pricing_reload();
+    test_cost_from_arena();
+    test_cost_out_of_room();
     test_models_parse_shared_scanner();
     return assert_summary();
 }

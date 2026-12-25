@@ -82,7 +82,7 @@ jobs:
         run: cyrius deps
 
       - name: Verify dep hashes
-        # `cyrius.lock` pins the bayan commit, a SHA-256 for each of the 52
+        # `cyrius.lock` pins the bayan commit, a SHA-256 for each of the 54
         # vendored lib files, and the cyrius pin (its last line).
         #
         # A stale lock already fails the step above: since cyrius 6.6.4,
@@ -103,7 +103,7 @@ jobs:
             echo "Run 'cyrius lib sync && cyrius deps' locally and commit cyrius.lock."
             exit 1
           fi
-          echo "cyrius.lock is current (52 entries, content-compared)."
+          echo "cyrius.lock is current (54 entries, content-compared)."
 
       - name: Include-graph audit
         # `cyrius vet` walks every `include` from src/main.cyr and
@@ -122,8 +122,8 @@ jobs:
 
       - name: Capacity check
         # `--check` fails when one of the compiler's tables for the CLI's
-        # compilation unit passes 85%. At 2.5.1 on cyrius 6.7.18 the largest
-        # use is the fn-name hash, 1 630 of 4 096 slots.
+        # compilation unit passes 85%. At 2.5.7 on cyrius 6.7.24 the largest
+        # use is the fn-name hash, 2 157 of 8 192 slots.
         run: cyrius capacity --check src/main.cyr
 
       - name: Raw-offset guard (#derive(accessors) structs)

@@ -7,10 +7,22 @@ toolkit, Visual Studio, conda and oneAPI add entries) made ai-hwaccel's
 **Owner: CYRIUS (upstream).** `lib/io.cyr` is vendored stdlib; ai-hwaccel
 never edits `lib/`.
 **Repos:** cyrius `6.7.18` · ai-hwaccel `2.5.5`
-**Status:** OPEN upstream. ai-hwaccel 2.5.5 works around it in
-`cmd_getenv` (src/detect/command.cyr): on PE it calls the 0xF015
-`GetEnvironmentVariableA` reroute itself, with a buffer of the size the call
-asks for.
+**Status:** FIXED upstream in cyrius 6.7.19, checked at 6.7.24. Archived with
+ai-hwaccel 2.5.7.
+
+> **How it was checked (2026-12-24, cyrius 6.7.24).** A probe that sets and
+> reads variables of 1 to 32,000 characters, cross-built with
+> `cyrius build --win`, read every one back whole under Wine and on a Windows 11
+> host. `getenv("PATH")` returned a 7,038-character `PATH` under Wine and a
+> 7,315-character one on the host, and `which("cmd")` found `cmd.exe` through
+> both.
+>
+> ai-hwaccel 2.5.7 drops its own reader: `cmd_getenv(name)` is `getenv(name)` on
+> every target. The release EXE, run on that host behind 30 made-up `PATH`
+> entries (over 6,000 characters), printed what it prints with the usual `PATH`.
+>
+> **A Windows consumer that still pins cyrius older than 6.7.19 loses the
+> workaround** with ai-hwaccel 2.5.7 and must move its pin.
 
 ## Summary
 

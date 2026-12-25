@@ -65,6 +65,7 @@ fn cmd_getenv(n) { return 0; }
 # cost.cyr reads data/cloud_pricing.json through it: cwd-relative, the repo
 # root, as for model_catalog_test and cost_test.
 fn data_file_path(rel) { return rel; }
+fn data_file_path_a(a, rel) { return rel; }
 
 include "src/registry.cyr"
 include "src/cost.cyr"

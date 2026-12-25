@@ -10,8 +10,30 @@ reaches it from `mihi_gpu_count()`, and `iam` calls that at login.
 **Component:** `src/detect/pcie.cyr`: `enrich_pcie` → `enrich_pcie_at` →
 `pcie_link_cap` → `_pcie_attr`
 **Repos:** ai-hwaccel `2.5.5` · consumer mihi `1.3.2` · kernel source `v7.2`
-**Status:** OPEN. Established from kernel source, with a negative control on
-a host that has no D3cold device. Not yet reproduced on a hybrid laptop.
+**Status:** FIXED in ai-hwaccel 2.5.7. Archived. The bug and the fix both rest
+on kernel source and a made-up device tree; neither has been seen on a real
+hybrid laptop (roadmap, 2.6.x captures).
+
+> **What 2.5.7 does.** `pcie_link_asleep` (`src/detect/pcie.cyr`) reads
+> `power/runtime_status` and `power_state` of the device and of each bridge
+> `pcie_link_cap` would visit. If any is suspended, suspending or in D3cold, the
+> link is not read and `pcie_bw` stays `PROFILE_NONE`.
+>
+> **Every entry point skips it**, not only `registry_detect_no_exec()`. An
+> ordinary detection woke the GPU just the same, and the value it bought is one
+> optional field.
+>
+> **One more way to wake the card, not in this report.** For an AMD GPU,
+> amdgpu's temperature, power, busy and `pp_dpm_mclk` attributes also resume the
+> device on kernels before 6.13 (`pm_runtime_get_sync`; 6.13 and later use
+> `pm_runtime_get_if_active` and fail the read instead). Skipping the link alone
+> would have fixed nothing there, so `detect_rocm` skips those four for a
+> sleeping card too. The card is still found, with its name, memory, PCI ID and
+> gfx target: none of those reads wakes it.
+>
+> **Tests:** `test_asleep_gpu` and `test_asleep_walk`
+> (tests/tcyr/topology_test.tcyr) build the tree and count opens with inotify:
+> none of the skipped files is opened, and an awake device reads as before.
 
 ## Summary
 

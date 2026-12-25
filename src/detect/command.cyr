@@ -29,7 +29,9 @@ var CMD_MAX_DEVICE_ID = 1024;
 # bound is a process-wide value (proc_set_timeout_ms). The first capture in
 # flight sets it and the last one out restores the caller's own value, under a
 # mutex, so an embedding program's subprocesses keep their deadline outside
-# detection. AGNOS has no deadline, so there the helpers do nothing.
+# detection. AGNOS has no deadline, so there the helpers do nothing. The cost
+# is the stdlib's: issue 2026-10-29-cyrius-capture-deadline-shape, still so on
+# cyrius 6.7.24.
 var _cmd_dl_mtx = 0;
 var _cmd_dl_inflight = 0;
 var _cmd_dl_saved = 0;
@@ -67,7 +69,7 @@ fn _cmd_dl_exit() {
 }
 
 # --- One capture at a time (2.5.5) ---
-# lib/process.cyr (cyrius 6.7.18) keeps a capture's state where another
+# lib/process.cyr (still in cyrius 6.7.24) keeps a capture's state where another
 # thread's capture can reach it, and registry_detect_threaded runs detectors
 # on several threads:
 #   - the idle cut is a global (_proc_read_cut): a capture still reading when
@@ -125,56 +127,12 @@ fn cmd_capture(args, buf, buflen, st) {
 #
 # Kept as a named wrapper rather than replacing the four call sites: the name
 # documents intent at the call site, and a single seam is the right place to
-# put any future per-target quirk. Windows has one (2.5.5, below).
+# put any future per-target quirk. Windows had one from 2.5.5 to 2.5.6, a
+# reader of its own for values of 4096 characters or more, which the stdlib
+# reads itself since cyrius 6.7.19.
 fn cmd_getenv(name) {
-    #ifdef CYRIUS_TARGET_WIN
-    return _cmd_getenv_win(name);
-    #endif
-    #ifndef CYRIUS_TARGET_WIN
     return getenv(name);
-    #endif
 }
-
-#ifdef CYRIUS_TARGET_WIN
-# A variable's value as a heap cstr of its own size, or 0 when it is unset or
-# empty. The stdlib getenv reads into a fixed 4096-byte buffer and answers 0
-# for a longer value (lib/io.cyr, cyrius 6.7.18), so a Windows PATH of 4096
-# or more characters, which the CUDA toolkit, Visual Studio, conda and oneAPI
-# reach between them, made which() find no tool at all. GetEnvironmentVariableA
-# (the 0xF015 reroute) returns the length it wrote, NUL excluded, or, when the
-# buffer is short, the size it needs, NUL included. A value under 512 bytes
-# is read on the stack and copied; a longer one is read again into a buffer of
-# the size asked for, a third time if the variable grew in between. Issue
-# 2026-10-29-cyrius-pe-getenv-4096-cap.
-fn _cmd_getenv_win(name) {
-    alloc_init();
-    var small[512];
-    var n = syscall(0xF015, name, &small, 512);
-    if (n <= 0) { return 0; }
-    if (n < 512) {
-        var v = alloc(n + 1);
-        if (v == 0) { return 0; }
-        memcpy(v, &small, n);
-        store8(v + n, 0);
-        return v;
-    }
-    var cap = n;
-    var tries = 0;
-    while (tries < 2) {
-        var buf = alloc(cap);
-        if (buf == 0) { return 0; }
-        var got = syscall(0xF015, name, buf, cap);
-        if (got <= 0) { return 0; }
-        if (got < cap) {
-            store8(buf + got, 0);
-            return buf;
-        }
-        cap = got;
-        tries = tries + 1;
-    }
-    return 0;
-}
-#endif
 
 # --- Data directory (2.5.5) ---
 # The directory data_file_path reads data/*.json from, as the embedding
@@ -219,7 +177,8 @@ fn cmd_data_dir_arg() {
 # Resolve a data-file path. The binary reads data/cloud_pricing.json
 # (--cost) and data/models.json at runtime; invoked from outside the project
 # root (e.g. a pip-installed wheel) those are not cwd-relative. --version is
-# compiled in (CYRIUS_PKG_VERSION) since 2.5.5 and reads no file.
+# compiled in (cyrius's package-version constant) since 2.5.5 and reads no
+# file.
 # Resolution precedence:
 #   1. data_dir_set(<path>): the CLI's `--data-dir <path>` flag, on EVERY
 #      platform including Windows PE, because argv is readable there. This
@@ -228,19 +187,48 @@ fn cmd_data_dir_arg() {
 #   2. AI_HWACCEL_DATA_DIR env var — honoured on **every target** as of
 #      2.3.21. It was a silent no-op on macOS and Windows through 2.3.21
 #      because `cmd_getenv` read /proc/self/environ, which neither has; it
-#      now delegates to the stdlib `getenv` (on PE to _cmd_getenv_win, since
-#      2.5.5). The flag still supersedes it where both are present.
+#      now delegates to the stdlib `getenv`. Set but empty reads as unset
+#      (2.5.7). The flag still supersedes it where both are present.
 #   3. cwd-relative <rel> — the original fallback.
 # See roadmap 2.3.3 (env var) and 2.3.12 (the --data-dir flag for PE).
 fn data_file_path(rel) {
+    return data_file_path_a(default_alloc(), rel);
+}
+
+# data_file_path with the path from Allocator `a` (2.5.7). `rel` itself, and
+# no allocation, when no directory is set; 0 when `a` is out of room.
+fn data_file_path_a(a, rel) {
     var dir = _cmd_data_dir;
-    if (dir == 0) { dir = cmd_getenv("AI_HWACCEL_DATA_DIR"); }
+    if (dir == 0) { dir = _data_dir_env(); }
     if (dir == 0) { return rel; }
-    var sb = str_builder_new();
-    str_builder_add_cstr(sb, dir);
-    str_builder_putc(sb, '/');
-    str_builder_add_cstr(sb, rel);
-    return str_data(str_builder_build(sb));
+    var dl = strlen(dir);
+    var rl = strlen(rel);
+    var out = alloc_via(a, dl + rl + 2);
+    if (out == 0) { return 0; }
+    memcpy(out, dir, dl);
+    store8(out + dl, '/');
+    memcpy(out + dl + 1, rel, rl);
+    store8(out + dl + 1 + rl, 0);
+    return out;
+}
+
+# AI_HWACCEL_DATA_DIR's value once it was found, or 0.
+var _data_dir_env_val = 0;
+
+# AI_HWACCEL_DATA_DIR as a cstr, or 0 when it is unset or empty. getenv
+# answers a fresh heap copy each time, so a value found is kept: a server
+# that resolves the pricing file on every request held one more copy per
+# request. A miss is not kept, since the first getenv of two threads can miss
+# a variable that is set (issue 2026-10-29-cyrius-env-load-first-getenv-race);
+# it allocates nothing on Linux and macOS.
+fn _data_dir_env() {
+    var v = atomic_load(&_data_dir_env_val);
+    if (v != 0) { return v; }
+    v = cmd_getenv("AI_HWACCEL_DATA_DIR");
+    if (v == 0) { return 0; }
+    if (load8(v) == 0) { return 0; }
+    if (atomic_cas(&_data_dir_env_val, 0, v) == 1) { return v; }
+    return atomic_load(&_data_dir_env_val);
 }
 
 # 1 if the PATH entry `d` (a Str) is an absolute directory: "/..." on POSIX

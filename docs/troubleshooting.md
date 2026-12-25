@@ -152,8 +152,14 @@ be read, or it is not a PCI device. Since 2.5.5 the value is the link
 capability, clipped to the slot (past AMD's on-card switch), not the
 power-managed current link. Only CUDA and ROCm profiles get PCIe enrichment.
 
+Since 2.5.7 it is also missing for a GPU that is asleep (a laptop's second GPU,
+switched off while idle), because reading the link would power it up. On AMD the
+temperature, power, utilization and memory bandwidth are missing with it.
+
 **Fix**:
 - Check: `cat /sys/bus/pci/devices/<bdf>/max_link_speed`
+- Asleep? `cat /sys/bus/pci/devices/<bdf>/power/runtime_status` says `suspended`.
+  The values are there again while something uses the GPU.
 - Some devices (integrated GPUs, Apple Silicon) don't have PCIe links.
 
 ---

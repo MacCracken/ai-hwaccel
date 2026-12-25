@@ -60,7 +60,13 @@ struct rec {
 var INST_REC_SIZE = sizeof(rec);
 
 fn inst_rec_new(inst, mem_req) {
-    var rec = alloc(sizeof(rec));
+    return inst_rec_new_a(default_alloc(), inst, mem_req);
+}
+
+# inst_rec_new from Allocator `a` (2.5.7), or 0 when `a` is out of room.
+fn inst_rec_new_a(a, inst, mem_req) {
+    var rec = alloc_via(a, sizeof(rec));
+    if (rec == 0) { return 0; }
     rec_set_instance(rec, inst);
     rec_set_mem_required(rec, mem_req);
     var total_mem = cloud_inst_total_mem_gb(inst) * BYTES_PER_GIB;
@@ -242,6 +248,7 @@ fn _js_fixed(buf, n, key, places) {
 # refusing it keeps inst_rec_new's bytes * 10000 headroom product in i64.
 enum CloudLimits {
     CLOUD_MAX_TOTAL_GB = 100000;
+    CLOUD_FILE_BUF = 32768;
 }
 
 fn _cloud_str(od, ol, key) {
@@ -259,12 +266,14 @@ fn _cloud_count(od, ol, key) {
 # One pricing row from the object at [od, od + ol), or 0 when it has no
 # name, no price_per_hour or no usable total_gpu_memory_gb. Missing strings
 # are "": through 2.5.4 a row without "gpu" crashed the --cost text output.
+# The name is read last, so a row that is not used allocates nothing (2.5.7).
 fn _cloud_inst_parse(od, ol) {
-    var name = _js_str(od, ol, "name");
     var price = _js_fixed(od, ol, "price_per_hour", 2);
     var total = _js_fixed(od, ol, "total_gpu_memory_gb", 0);
-    if (name == 0 || price < 0) { return 0; }
+    if (price < 0) { return 0; }
     if (total <= 0 || total > CLOUD_MAX_TOTAL_GB) { return 0; }
+    var name = _js_str(od, ol, "name");
+    if (name == 0) { return 0; }
     var ci = alloc(sizeof(cloud_inst));
     cloud_inst_set_name(ci, name);
     cloud_inst_set_provider(ci, _cloud_str(od, ol, "provider"));
@@ -284,7 +293,15 @@ fn _cloud_inst_parse(od, ol) {
 # 2.5.4 the wrapper was brace-matched as one object and only the first of
 # the file's rows came back (load_models had the same defect until 2.3.22).
 fn cloud_instances_parse(buf, n) {
-    var instances = vec_new();
+    var instances = _cloud_rows_parse(buf, n);
+    if (instances == 0) { return vec_new(); }
+    return instances;
+}
+
+# cloud_instances_parse, but 0 when no row is usable, and then nothing was
+# allocated (2.5.7).
+fn _cloud_rows_parse(buf, n) {
+    var instances = 0;
     var skipped = 0;
     var pos = _js_array_start(buf, n, "instances");
     while (pos < n) {
@@ -296,7 +313,10 @@ fn cloud_instances_parse(buf, n) {
         }
         var obj_end = _js_object_end(buf, n, pos);
         var ci = _cloud_inst_parse(buf + pos, obj_end - pos);
-        if (ci != 0) { vec_push(instances, ci); }
+        if (ci != 0) {
+            if (instances == 0) { instances = vec_new(); }
+            vec_push(instances, ci);
+        }
         else { skipped = skipped + 1; }
         pos = obj_end;
     }
@@ -309,17 +329,27 @@ fn cloud_instances_parse(buf, n) {
 # Load cloud pricing from a JSON file at `path`.
 # Returns vec of CloudGpuInstance pointers (empty when unreadable).
 fn load_cloud_instances_from(path) {
+    var buf = alloc(CLOUD_FILE_BUF);
+    var v = 0;
+    if (buf != 0) { v = _cloud_rows_load(buf, path); }
+    if (v == 0) { return vec_new(); }
+    return v;
+}
+
+# The usable rows of the pricing file at `path`, on the default heap, or 0
+# when it has none or cannot be read. Its text goes into `buf`, CLOUD_FILE_BUF
+# bytes of the caller's: the rows copy what they keep.
+fn _cloud_rows_load(buf, path) {
     # One byte short of the buffer, so the NUL below always fits (through
     # 2.5.0 a 32 KiB file put it one byte past), and a warning when the file
     # fills it, as load_models has done since 2.3.22.
-    var buf = alloc(32768);
-    var n = file_read_all(path, buf, 32767);
-    if (n <= 0) { return vec_new(); }
+    var n = file_read_all(path, buf, CLOUD_FILE_BUF - 1);
+    if (n <= 0) { return 0; }
     store8(buf + n, 0);
-    if (n >= 32767) {
+    if (n >= CLOUD_FILE_BUF - 1) {
         hwlog_warn("load_cloud_instances: cloud_pricing.json filled the read buffer — instances may be missing");
     }
-    return cloud_instances_parse(buf, n);
+    return _cloud_rows_parse(buf, n);
 }
 
 # Load data/cloud_pricing.json from the data dir (see data_file_path).
@@ -340,7 +370,16 @@ var _cloud_cache = 0;
 var _cloud_cache_path = 0;
 
 fn _cloud_instances_cached() {
-    var path = data_file_path("data/cloud_pricing.json");
+    return _cloud_instances_cached_a(default_alloc());
+}
+
+# _cloud_instances_cached with everything but the rows and the path they are
+# kept under from Allocator `a` (2.5.7): once they are kept, or while the
+# file is missing or has no usable row, a call leaves the default heap alone.
+# 0 when `a` is out of room.
+fn _cloud_instances_cached_a(a) {
+    var path = data_file_path_a(a, "data/cloud_pricing.json");
+    if (path == 0) { return 0; }
     # Each global is read once: a cloud_pricing_reload on another thread
     # clears them one after the other, and rows read before it stay valid
     # (the bump heap never frees them). The fill and a reload are not atomic
@@ -350,9 +389,17 @@ fn _cloud_instances_cached() {
     if (cv != 0 && cp != 0) {
         if (streq(path, cp) == 1) { return cv; }
     }
-    var v = load_cloud_instances_from(path);
-    if (vec_len(v) > 0) {
-        _cloud_cache_path = path;
+    # A refused buffer is 0, not an empty list, which would say nothing fits.
+    var buf = alloc_via(a, CLOUD_FILE_BUF);
+    if (buf == 0) { return 0; }
+    var v = _cloud_rows_load(buf, path);
+    if (v == 0) { return vec_new_a(a); }
+    # The key outlives `a`.
+    var pl = strlen(path);
+    var key = alloc(pl + 1);
+    if (key != 0) {
+        memcpy(key, path, pl + 1);
+        _cloud_cache_path = key;
         _cloud_cache = v;
     }
     return v;
@@ -371,7 +418,15 @@ fn cloud_pricing_reload() {
 # (cheapest first, file order on a tie). provider_filter: -1 for any, or a
 # CloudProvider value. Empty for model_params <= 0.
 fn recommend_instances_from(instances, model_params, quant, provider_filter) {
-    var recs = vec_new();
+    return recommend_instances_from_a(default_alloc(), instances, model_params, quant, provider_filter);
+}
+
+# recommend_instances_from with the list and its entries from Allocator `a`
+# (2.5.7), or 0 when `a` is out of room. An entry points at its instance in
+# `instances`.
+fn recommend_instances_from_a(a, instances, model_params, quant, provider_filter) {
+    var recs = vec_new_a(a);
+    if (recs == 0) { return 0; }
     if (model_params <= 0) { return recs; }
     var needed = reg_estimate_memory(model_params, quant);
     # Whole GB the model needs, rounded up, so the check is exact in bytes:
@@ -392,7 +447,9 @@ fn recommend_instances_from(instances, model_params, quant, provider_filter) {
             if (prov == 0 || streq(prov, target) != 1) { continue; }
         }
         if (cloud_inst_total_mem_gb(inst) < needed_gb) { continue; }
-        vec_push(recs, inst_rec_new(inst, needed));
+        var ir = inst_rec_new_a(a, inst, needed);
+        if (ir == 0) { return 0; }
+        if (vec_push_a(a, recs, ir) != 0) { return 0; }
     }
 
     # Insertion sort by price: a short list, and stable.
@@ -414,7 +471,16 @@ fn recommend_instances_from(instances, model_params, quant, provider_filter) {
 
 # Recommend instances from data/cloud_pricing.json, as recommend_instances_from.
 fn recommend_instances(model_params, quant, provider_filter) {
-    return recommend_instances_from(_cloud_instances_cached(), model_params, quant, provider_filter);
+    return recommend_instances_a(default_alloc(), model_params, quant, provider_filter);
+}
+
+# recommend_instances from Allocator `a` (2.5.7), as recommend_instances_from_a.
+# The first call for a pricing file keeps its rows on the default heap; later
+# ones leave that heap alone.
+fn recommend_instances_a(a, model_params, quant, provider_filter) {
+    var instances = _cloud_instances_cached_a(a);
+    if (instances == 0) { return 0; }
+    return recommend_instances_from_a(a, instances, model_params, quant, provider_filter);
 }
 
 # Serialize a cost recommendation to JSON (schema v4, 2.3.1).
@@ -424,18 +490,29 @@ fn recommend_instances(model_params, quant, provider_filter) {
 # the text output). An invalid size reports 0 bytes and no instances; the
 # CLI rejects it before it gets here.
 fn cost_to_json(model_str, quant) {
+    return cost_to_json_a(default_alloc(), model_str, quant);
+}
+
+# cost_to_json with the text and the working memory from Allocator `a`
+# (2.5.7), or 0 when `a` is out of room at the start or the end. Pass one that
+# grows: a builder that cannot grow in between ends the process, as the
+# stdlib's str_builder_add_* do. The builder grows from `a` on cyrius 6.7.21
+# and later, from the default heap on an older one.
+fn cost_to_json_a(a, model_str, quant) {
     var params = model_params_from_str(model_str);
     if (params < 0) { params = 0; }
     var needed = quant_model_bytes_with_overhead(params, quant);
 
-    var sb = str_builder_new();
+    var recs = recommend_instances_a(a, params, quant, 0 - 1);
+    if (recs == 0) { return 0; }
+    var sb = str_builder_new_a(a);
+    if (sb == 0) { return 0; }
     str_builder_putc(sb, '{');
     _json_str(sb, "model", model_str, 0);
     _json_str(sb, "quantization", quant_name(quant), 1);
     _json_int(sb, "memory_required_bytes", needed, 1);
     str_builder_add_cstr(sb, ",\"recommendations\":[");
 
-    var recs = recommend_instances(params, quant, 0 - 1);
     var nr = vec_len(recs);
     var limit = nr;
     if (limit > 5) { limit = 5; }
@@ -454,5 +531,5 @@ fn cost_to_json(model_str, quant) {
         ri = ri + 1;
     }
     str_builder_add_cstr(sb, "]}");
-    return str_builder_build(sb);
+    return str_builder_build_a(a, sb);
 }

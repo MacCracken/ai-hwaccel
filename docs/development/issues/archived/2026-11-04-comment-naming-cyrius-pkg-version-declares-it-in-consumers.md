@@ -7,7 +7,13 @@ literal, which moved hoosh benchmark rows by up to 25% between releases.
 **Owner: AI-HWACCEL** for the trigger (a one-line comment rewording). The root cause is upstream in cyrius:
 `cyrius/docs/development/issues/2026-11-04-pkgver-declared-by-a-comment-mention.md`.
 **Repos:** ai-hwaccel `2.5.6` · cyrius `6.7.18` · hoosh `2.9.11`
-**Status:** OPEN.
+**Status:** FIXED, twice. Archived with ai-hwaccel 2.5.7.
+
+> - **Upstream, in cyrius 6.7.20:** the constant is declared when code names it,
+>   not when a comment does.
+> - **Here, in 2.5.7:** the comment is reworded as proposed below, so a consumer
+>   still on an older cyrius is cured by the bundle alone.
+>   `grep -c CYRIUS_PKG_ dist/ai-hwaccel.cyr` prints 0.
 
 ## Summary
 

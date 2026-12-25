@@ -31,13 +31,20 @@ fn _pp_layer_cap(d, per_layer, est_layers) {
     return c;
 }
 
+# Room for `n` shards in one block from Allocator `a`, or 0. A plan takes its
+# shards together: one Allocator call per shard made plan_70B_bf16_4gpu 7 %
+# slower.
+fn _plan_shard_block(a, n) {
+    return alloc_via(a, n * sizeof(shard));
+}
+
 # Pipeline parallel over `devs`: layers in proportion to each device's
 # memory and never more than it holds, each shard reporting the memory of
 # its own layers. Through 2.5.4 every stage got needed/n bytes and the last
 # one the whole layer remainder, so a small card (an 8 GiB dGPU beside a
 # shared-memory iGPU) was handed more than it has. 0 when whole layers
-# cannot be placed.
-fn _plan_pipeline(devs, needed, model_params, quant, max_bw) {
+# cannot be placed, -1 when Allocator `a` is out of room.
+fn _plan_pipeline(a, devs, needed, model_params, quant, max_bw) {
     var n = vec_len(devs);
     var est_layers = model_params / PARAMS_PER_LAYER_ESTIMATE;
     if (est_layers < 1) { est_layers = 1; }
@@ -51,7 +58,8 @@ fn _plan_pipeline(devs, needed, model_params, quant, max_bw) {
     # Each device's capacity at caps[2i] and its floor share at caps[2i+1],
     # worked out once: recomputing both per loop cost 33 more divisions on
     # plan_70B_bf16_4gpu's 11 devices.
-    var caps = alloc(n * 16);
+    var caps = alloc_via(a, n * 16);
+    if (caps == 0) { return 0 - 1; }
     var sum_cap = 0;
     var i = 0;
     while (i < n) {
@@ -75,7 +83,9 @@ fn _plan_pipeline(devs, needed, model_params, quant, max_bw) {
     }
     var rem = est_layers - assigned;
 
-    var sp = sharding_plan_new(SHARD_PIPELINE, 0);
+    var sp = sharding_plan_new_a(a, SHARD_PIPELINE, 0);
+    var ms = _plan_shard_block(a, n);
+    if (sp == 0 || ms == 0) { return 0 - 1; }
     var stages = 0;
     var lnext = 0;
     var slowest = 999999000;
@@ -90,9 +100,10 @@ fn _plan_pipeline(devs, needed, model_params, quant, max_bw) {
             rem = rem - 1;
         }
         if (lc == 0) { continue; }
-        var ms = model_shard_new(stages, lnext, lnext + lc - 1,
+        _shard_fill(ms, stages, lnext, lnext + lc - 1,
           profile_accel_type(d), profile_device_id(d), lc * per_layer);
-        plan_add_shard(sp, ms);
+        if (plan_add_shard_a(a, sp, ms) != 0) { return 0 - 1; }
+        ms = ms + sizeof(shard);
         lnext = lnext + lc;
         stages = stages + 1;
         var st = profile_throughput_x1000(d);
@@ -112,6 +123,15 @@ fn _plan_pipeline(devs, needed, model_params, quant, max_bw) {
 
 # Generate a sharding plan for a model
 fn reg_plan_sharding(r, model_params, quant) {
+    return reg_plan_sharding_a(default_alloc(), r, model_params, quant);
+}
+
+# reg_plan_sharding with the plan, its shards and the working memory from
+# Allocator `a` (2.5.7): a server that plans per request passes the request's
+# arena, where the default heap keeps every plan for the life of the process.
+# The registry is read only. 0 when `a` is out of room, never a plan with
+# shards missing. (A line logged at debug level still uses the default heap.)
+fn reg_plan_sharding_a(a, r, model_params, quant) {
     var needed = reg_estimate_memory(model_params, quant);
     var sio = reg_system_io(r);
     var profs = reg_profiles(r);
@@ -121,18 +141,18 @@ fn reg_plan_sharding(r, model_params, quant) {
     var best = reg_best_available(r);
     if (best == 0) {
         hwlog_warn("plan: no available accelerator, defaulting to data-parallel");
-        var sp0 = sharding_plan_new(SHARD_DATA, 0);
-        plan_set_fits(sp0, 0);
+        var sp0 = sharding_plan_new_a(a, SHARD_DATA, 0);
+        if (sp0 != 0) { plan_set_fits(sp0, 0); }
         return sp0;
     }
 
     # Case 1: fits on single best device
     if (needed <= profile_memory_bytes(best)) {
-        var sp = sharding_plan_new(SHARD_NONE, 1);
+        var sp = sharding_plan_new_a(a, SHARD_NONE, 1);
         var at = profile_accel_type(best);
-        var did = profile_device_id(best);
-        var ms = model_shard_new(0, 0, 0, at, did, needed);
-        plan_add_shard(sp, ms);
+        var ms = model_shard_new_a(a, 0, 0, 0, at, profile_device_id(best), needed);
+        if (sp == 0 || ms == 0) { return 0; }
+        if (plan_add_shard_a(a, sp, ms) != 0) { return 0; }
         plan_set_total_memory(sp, needed);
         var tps = estimate_tps_x1000(
           at, profile_throughput_x1000(best), model_params, quant);
@@ -141,13 +161,14 @@ fn reg_plan_sharding(r, model_params, quant) {
     }
 
     # Collect TPU and GPU/ASIC devices
-    var tpu_devs = vec_new();
+    var tpu_devs = vec_new_a(a);
     var tpu_mem = 0;
     var tpu_chips = 0;
     var tpu_chip_mem = HW_I64_MAX;
     var tpu_min_tput = 999999000;
-    var gpu_devs = vec_new();
+    var gpu_devs = vec_new_a(a);
     var gpu_mem = 0;
+    if (tpu_devs == 0 || gpu_devs == 0) { return 0; }
 
     var n = vec_len(profs);
     var i = 0;
@@ -162,7 +183,7 @@ fn reg_plan_sharding(r, model_params, quant) {
             var chips = profile_tpu_chips(p);
             if (chips < 1) { chips = 1; }
             if (chips > PLAN_MAX_TPU_CHIPS) { chips = PLAN_MAX_TPU_CHIPS; }
-            vec_push(tpu_devs, p);
+            if (vec_push_a(a, tpu_devs, p) != 0) { return 0; }
             tpu_mem = tpu_mem + profile_memory_bytes(p);
             tpu_chips = tpu_chips + chips;
             var cm = profile_memory_bytes(p) / chips;
@@ -171,7 +192,7 @@ fn reg_plan_sharding(r, model_params, quant) {
             if (tt < tpu_min_tput) { tpu_min_tput = tt; }
         }
         if (accel_is_gpu(at) == 1 || accel_is_ai_asic(at) == 1 || at == ACCEL_TPU) {
-            vec_push(gpu_devs, p);
+            if (vec_push_a(a, gpu_devs, p) != 0) { return 0; }
             gpu_mem = gpu_mem + profile_memory_bytes(p);
         }
     }
@@ -183,11 +204,14 @@ fn reg_plan_sharding(r, model_params, quant) {
         var per_chip = needed / tpu_chips;
         if (needed > per_chip * tpu_chips) { per_chip = per_chip + 1; }
         if (per_chip <= tpu_chip_mem) {
-            var sp = sharding_plan_new(SHARD_TENSOR, tpu_chips);
+            var sp = sharding_plan_new_a(a, SHARD_TENSOR, tpu_chips);
+            var ms = _plan_shard_block(a, tpu_chips);
+            if (sp == 0 || ms == 0) { return 0; }
             var ci = 0;
             while (ci < tpu_chips) {
-                var ms = model_shard_new(ci, 0, 0, ACCEL_TPU, ci, per_chip);
-                plan_add_shard(sp, ms);
+                _shard_fill(ms, ci, 0, 0, ACCEL_TPU, ci, per_chip);
+                if (plan_add_shard_a(a, sp, ms) != 0) { return 0; }
+                ms = ms + sizeof(shard);
                 ci = ci + 1;
             }
             plan_set_total_memory(sp, needed);
@@ -228,14 +252,17 @@ fn reg_plan_sharding(r, model_params, quant) {
         }
 
         if (use_tp == 1) {
-            var sp = sharding_plan_new(SHARD_TENSOR, num_devs);
+            var sp = sharding_plan_new_a(a, SHARD_TENSOR, num_devs);
+            var ms = _plan_shard_block(a, num_devs);
+            if (sp == 0 || ms == 0) { return 0; }
             var di = 0;
             while (di < num_devs) {
                 var gp = vec_get(gpu_devs, di);
                 var gat = profile_accel_type(gp);
                 var gdid = profile_device_id(gp);
-                var ms = model_shard_new(di, 0, 0, gat, gdid, per_dev);
-                plan_add_shard(sp, ms);
+                _shard_fill(ms, di, 0, 0, gat, gdid, per_dev);
+                if (plan_add_shard_a(a, sp, ms) != 0) { return 0; }
+                ms = ms + sizeof(shard);
                 di = di + 1;
             }
             plan_set_total_memory(sp, needed);
@@ -260,7 +287,8 @@ fn reg_plan_sharding(r, model_params, quant) {
             return sp;
         }
 
-        var spp = _plan_pipeline(gpu_devs, needed, model_params, quant, max_bw);
+        var spp = _plan_pipeline(a, gpu_devs, needed, model_params, quant, max_bw);
+        if (spp == 0 - 1) { return 0; }
         if (spp != 0) { return spp; }
     }
 
@@ -276,13 +304,14 @@ fn reg_plan_sharding(r, model_params, quant) {
         if (profile_accel_type(cp) != ACCEL_CPU) { continue; }
         if (profile_memory_bytes(cp) > cpu_mem) { cpu_mem = profile_memory_bytes(cp); }
     }
-    var sp = sharding_plan_new(SHARD_NONE, 1);
+    var sp = sharding_plan_new_a(a, SHARD_NONE, 1);
+    var ms = model_shard_new_a(a, 0, 0, 0, ACCEL_CPU, 0, needed);
+    if (sp == 0 || ms == 0) { return 0; }
     if (needed > cpu_mem) {
         hwlog_warn("plan: the model does not fit in accelerator or CPU memory");
         plan_set_fits(sp, 0);
     }
-    var ms = model_shard_new(0, 0, 0, ACCEL_CPU, 0, needed);
-    plan_add_shard(sp, ms);
+    if (plan_add_shard_a(a, sp, ms) != 0) { return 0; }
     plan_set_total_memory(sp, needed);
     var cpu_tps = estimate_tps_x1000(ACCEL_CPU, 1000, model_params, quant);
     plan_set_est_tps_x1000(sp, cpu_tps);

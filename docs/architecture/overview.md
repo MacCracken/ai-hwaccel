@@ -71,7 +71,8 @@ registry_detect_with_opts(mask, allow_exec)
                                        to Apple's Metal GPU is dropped; a Windows GPU
                                        takes its integrated Vulkan view's shared size
      b. bandwidth enrichment           clock x bus width, or an estimate
-     c. PCIe enrichment                sysfs link speed x width
+     c. PCIe enrichment                sysfs link speed x width; skipped when the GPU or a
+                                       bridge above it is asleep (2.5.7)
      d. NUMA enrichment                sysfs numa_node
      e. interconnect detection         InfiniBand, NVLink, XGMI, ... (allow_exec 1 only;
                                        `nvidia-smi nvlink -s` only with an NVIDIA GPU)

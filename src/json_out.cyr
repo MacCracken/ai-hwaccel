@@ -512,6 +512,9 @@ fn _shard_to_json(sb, ms) {
     return 0;
 }
 
+# Serialize a sharding plan into `sb`. It allocates nothing itself; a full
+# builder grows from the Allocator that made it (cyrius 6.7.21 and later), so
+# str_builder_new_a(arena) keeps the whole answer in the arena.
 fn plan_to_json(sb, sp) {
     str_builder_putc(sb, '{');
     _json_lit(sb, "strategy", shard_strategy_name(plan_strategy(sp)), 0);

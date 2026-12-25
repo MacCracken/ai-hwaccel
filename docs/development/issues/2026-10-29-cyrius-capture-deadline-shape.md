@@ -7,7 +7,11 @@ the same deadline means "idle" on POSIX and "total" on Windows.
 **Owner: CYRIUS (upstream).** `lib/process.cyr` and `lib/process_win.cyr`
 are vendored stdlib; ai-hwaccel never edits `lib/`.
 **Repos:** cyrius `6.7.18` · ai-hwaccel `2.5.5`
-**Status:** OPEN upstream. ai-hwaccel 2.5.5 documents the real cost
+**Status:** OPEN upstream, **still open at cyrius 6.7.24** (checked 2026-12-24).
+Under the reproduction below, a 300 ms bound took 615 ms, 1000 ms took
+2,019 ms, and a tool that ignores TERM took 7,037 ms. `_proc_kill_finish` still
+ends in a `sys_waitpid` without a limit, and the Windows watchdog still counts
+total time. ai-hwaccel 2.5.5 documents the real cost
 (`src/detect/command.cyr`'s header, `docs/development/threat-model.md`) and
 pins it with an elapsed-time assertion (`test_run_tool_deadline`,
 tests/tcyr/io_test.tcyr).
