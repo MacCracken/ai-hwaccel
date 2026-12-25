@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses [semantic versioning](https://semver.org/) as of v0.19.3.
 
+## [Unreleased]
+
+### Changed
+
+- **Docs:** murti is no longer listed as a consumer in `README.md` or `CLAUDE.md`. Its Rust repo was deleted on 2026-11-10, and no Cyrius port is coming: the model-load seam it was planned as lives in hoosh, which is already listed. Older entries that name murti are left as written. No code change.
+
 ## [2.5.6] — 2026-11-01 — a TPU pod's profile reads back
 
 One fix, for a regression in 2.5.5. That release called itself the last of

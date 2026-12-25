@@ -11,7 +11,7 @@
 
 ## Consumers
 
-hoosh, daimon, Irfan, AgnosAI, murti, tazama
+hoosh, daimon, Irfan, AgnosAI, tazama
 
 **Note**: Zero dependencies. Ported from Rust (v1.2.0, 847+ crates.io downloads) to Cyrius (v2.0.0).
 

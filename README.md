@@ -360,7 +360,7 @@ struct profile {
 
 ## Consumers
 
-hoosh, daimon, Irfan, AgnosAI, murti, tazama
+hoosh, daimon, Irfan, AgnosAI, tazama
 
 ## License
 
