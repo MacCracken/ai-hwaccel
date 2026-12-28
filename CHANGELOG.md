@@ -7,6 +7,53 @@ This project uses [semantic versioning](https://semver.org/) as of v0.19.3.
 
 ## [Unreleased]
 
+## [2.6.1] — 2026-12-27 — a function name of patra's given back
+
+### Fixed
+
+- **2.6.0 broke patra's JSON in a program that includes both.** 2.6.0 added a
+  private `_hex_digit`, which reads a hex digit. patra has long had one that
+  writes a hex digit, and Cyrius keeps one function per name, the last one
+  defined, with only a warning. Ours is now `_aihw_hex_value`; what it does has
+  not changed. The effect depended on the include order:
+  - **patra first**, the usual order: patra wrote two `0xFF` bytes in place of
+    the hex digits of a control character, which is not JSON. Only strings
+    holding a control character without a short escape (`\n`, `\t` and the like)
+    were affected.
+  - **ai-hwaccel first**: the kernel's PCI list matched nothing, so a Groq card
+    was found only if `/dev` had a `groq*` node.
+  - `cyrius build --strict` refused the program in either order.
+
+### Consumers
+
+- **On 2.6.0 with patra, move to 2.6.1.** hoosh 3.0.4 is such a program; its
+  manifest says that nothing there calls patra's JSON writers. Nothing else has
+  changed since 2.6.0.
+- Of the 26 names 2.6.0 added to the bundle, this was the only one that another
+  library defines. They were compared with the whole 6.7.24 stdlib (patra 1.17.3
+  and sigil 3.14.9 included), patra 1.17.7, and the sources and vendored
+  libraries of the 12 projects that use this one.
+
+### Tests
+
+- **CI builds a program that includes the bundle beside patra, sigil, bayan and
+  sandhi**, and fails on a name defined twice. They come from the pinned
+  toolchain's stdlib, so no dependency was added. The step fails on the 2.6.0
+  bundle.
+- Still 2882 assertions in 19 units.
+
+### Performance
+
+**No change.** The three benchmark suites, built from 2.6.0 and from 2.6.1, are
+the same files byte for byte, and so are the fuzz harnesses and 18 of the 19
+test units. `cli_test` and the CLI for x86_64, aarch64, Windows and AGNOS differ
+by the version number alone. The x86_64 CLI with `CYRIUS_DCE=1` is still
+207,368 B.
+
+`bench-history.csv` has a run of each (average ns per operation, 100 to 100,000
+iterations). The second reads 2% to 77% lower on every row; as the binaries are
+identical, that is the busy host (load about 10 on 16 cores), not a gain.
+
 ## [2.6.0] — 2026-12-24 — detectors that look where the drivers are
 
 The part of the 2.6.x roadmap that needs no hardware. Four detectors were

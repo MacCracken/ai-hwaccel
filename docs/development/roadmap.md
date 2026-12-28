@@ -13,8 +13,9 @@ benchmark review (`./scripts/bench-history.sh`), and the bundle is written with
 ## With the next cyrius pin
 
 Three problems reported to cyrius are still open at 6.7.24, checked when 2.5.7
-moved the pin; 2.6.0 keeps it. Check them again with each new pin; every issue
-has the command that shows it. 6.8.0 and 6.8.1 are out and were not looked at.
+moved the pin; 2.6.0 and 2.6.1 keep it. Check them again with each new pin;
+every issue has the command that shows it. 6.8.0 and 6.8.1 are out and were not
+looked at.
 
 - **A first `getenv` on two threads**
   (`issues/2026-10-29-cyrius-env-load-first-getenv-race.md`). When fixed, remove

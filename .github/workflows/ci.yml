@@ -266,6 +266,43 @@ jobs:
             || { echo "FAIL: cyrius distlib output not deterministic across runs."; cat /tmp/dist_a.sha /tmp/dist_b.sha; exit 1; }
           echo "distlib: bundle fresh + deterministic ($(wc -l < dist/ai-hwaccel.cyr) lines)"
 
+      - name: Names beside other libraries
+        # Cyrius has one flat symbol table and the last definition of a name
+        # wins, with only a warning. No build of this repo includes patra, so
+        # 2.6.0 shipped a function under a name patra uses for the opposite
+        # one. This builds a consumer: the bundle in a project of its own,
+        # beside the libraries consumers use with it. They come from the pinned
+        # toolchain's own stdlib, so nothing is added to [deps]. "duplicate"
+        # covers functions, and vars and enum constants with another value,
+        # which `--strict` does not refuse. A bundle that redefines patra_open
+        # goes first, so a gate that lets a duplicate through fails this step.
+        run: |
+          d="$RUNNER_TEMP/consumer"; mkdir -p "$d"
+          cp dist/ai-hwaccel.cyr "$d/bundle.cyr"
+          { printf '[package]\nname = "consumer"\nversion = "0.0.0"\n'
+            grep -E '^cyrius[[:space:]]*=' cyrius.cyml
+            printf '[build]\nentry = "main.cyr"\noutput = "consumer"\n'
+            printf '[deps]\nstdlib = ["patra", "sigil", "bayan", "sandhi"]\n'
+          } > "$d/cyrius.cyml"
+          printf '%s\n' 'include "ai-hwaccel.cyr"' 'fn main() { alloc_init(); return 0; }' \
+            'var r = main();' 'sys_exit_group(r);' > "$d/main.cyr"
+          cd "$d"
+          cyrius lib sync > /dev/null
+          cyrius deps > /dev/null
+          duplicates() {  # builds main.cyr with ./ai-hwaccel.cyr; prints the duplicate names
+            cyrius build main.cyr consumer > build.log 2>&1 || { cat build.log >&2; return 2; }
+            grep -E 'duplicate' build.log || true
+          }
+          { cat bundle.cyr; echo 'fn patra_open(path) { return 0; }'; } > ai-hwaccel.cyr
+          dup=$(duplicates)
+          echo "$dup" | grep -q "'patra_open'" || {
+            echo "FAIL: the gate misses a redefined patra_open"; cat build.log; exit 1; }
+          cp bundle.cyr ai-hwaccel.cyr
+          dup=$(duplicates)
+          [ -z "$dup" ] || { echo "FAIL: the bundle shares a name with another library:"; echo "$dup"; exit 1; }
+          ./consumer
+          echo "names: none shared with patra, sigil, bayan or sandhi"
+
       - name: Build (DCE)
         run: |
           mkdir -p build

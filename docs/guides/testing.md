@@ -16,9 +16,10 @@ done
 ```
 
 CI (`.github/workflows/ci.yml`) runs the same checks, plus `cyrius vet`, the
-raw-offset guard, the `dist/` drift check, the `cyrius.lock` hash check and the
-Python bindings' tests. Its lint step runs `--strict`, so a lint warning fails
-CI.
+raw-offset guard, the `dist/` drift check, a build of the bundle beside patra,
+sigil, bayan and sandhi that fails on a name defined twice, the `cyrius.lock`
+hash check and the Python bindings' tests. Its lint step runs `--strict`, so a
+lint warning fails CI.
 
 A unit passes CI when it exits 0 and its last line reads
 `N passed, 0 failed (T total)`. Each unit exits with its failure count, as
